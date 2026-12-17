@@ -28,6 +28,10 @@ private slots:
     void testMarkReadUpToAndIdAt();
     void testRefreshDuplicateSafety();
     void testFeedIconUpdated();
+    void testBackgroundRefreshEvaporationGuard();
+    void testPrunedCurrentFeedResets();
+    void testPrunedCurrentCategoryResets();
+    void testSyncEngineInjection();
 
 private:
     void seedData();
@@ -439,6 +443,115 @@ void ArticleListModelTest::testFeedIconUpdated()
     model.onFeedIconUpdated(10);
     QCOMPARE(spy.count(), 2); // A1 and A2 belong to feed 10
     QCOMPARE(model.getById(1)["feedHasIcon"].toBool(), true);
+}
+
+void ArticleListModelTest::testBackgroundRefreshEvaporationGuard()
+{
+    DatabaseManager::instance().clearAllData();
+    Feed f10{10, "F10", "u10", "f10", 1, 0};
+    DatabaseManager::instance().saveFeeds({f10});
+
+    const QDateTime base = QDateTime::currentDateTimeUtc();
+    Article a1; a1.id = 1; a1.feedId = 10; a1.title = "A1"; a1.status = ArticleStatus::Unread; a1.publishedAt = base.addSecs(30);
+    Article a2; a2.id = 2; a2.feedId = 10; a2.title = "A2"; a2.status = ArticleStatus::Unread; a2.publishedAt = base.addSecs(20);
+    Article a3; a3.id = 3; a3.feedId = 10; a3.title = "A3"; a3.status = ArticleStatus::Unread; a3.publishedAt = base.addSecs(10);
+    DatabaseManager::instance().saveArticles({a1, a2, a3});
+
+    ArticleListModel model;
+    model.setFilterMode(QStringLiteral("unread"));
+    QCOMPARE(model.rowCount(), 3);
+
+    // Mark A1 read locally (protected by Evaporation Guard until forceReset)
+    model.markAsReadById(1, true);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(model.data(model.index(0, 0), ArticleListModel::StatusRole).toString(), QStringLiteral("read"));
+
+    // Mark A2 read in DB as if synced from server
+    DatabaseManager::instance().markAsRead(2, true, false);
+
+    // Background refresh (forceReset = false) removes server-read A2, keeps locally-read A1 and unread A3
+    model.refresh(false);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(model.idAt(0), qint64(1));
+    QCOMPARE(model.idAt(1), qint64(3));
+
+    // Manual/hard refresh clears the Evaporation Guard
+    model.refresh(true);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.idAt(0), qint64(3));
+}
+
+void ArticleListModelTest::testPrunedCurrentFeedResets()
+{
+    ArticleListModel model;
+    model.setFilterMode(QStringLiteral("all"));
+    model.setCurrentFeedId(10);
+    QCOMPARE(model.currentFeedId(), qint64(10));
+    QCOMPARE(model.currentName(), QStringLiteral("F10"));
+    QCOMPARE(model.rowCount(), 2);
+
+    QSignalSpy feedIdSpy(&model, &ArticleListModel::currentFeedIdChanged);
+    QSignalSpy nameSpy(&model, &ArticleListModel::currentNameChanged);
+
+    // Prune feed 10, keeping only feed 20
+    Feed f20{20, "F20", "u20", "f20", 1, 0};
+    DatabaseManager::instance().saveFeeds({f20}, true);
+
+    model.refresh(false);
+    QCOMPARE(model.currentFeedId(), qint64(-1));
+    QCOMPARE(feedIdSpy.count(), 1);
+    QCOMPARE(nameSpy.count(), 1);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.idAt(0), qint64(3));
+}
+
+void ArticleListModelTest::testPrunedCurrentCategoryResets()
+{
+    Category c100{100, "Tech", 0};
+    DatabaseManager::instance().saveCategories({c100});
+    Feed f10{10, "F10", "u10", "f10", 100, 0};
+    DatabaseManager::instance().saveFeeds({f10});
+
+    ArticleListModel model;
+    model.setFilterMode(QStringLiteral("all"));
+    model.setCurrentCategoryId(100);
+    QCOMPARE(model.currentCategoryId(), qint64(100));
+
+    QSignalSpy catIdSpy(&model, &ArticleListModel::currentCategoryIdChanged);
+    QSignalSpy nameSpy(&model, &ArticleListModel::currentNameChanged);
+
+    DatabaseManager::instance().saveCategories({}, true);
+
+    model.refresh(false);
+    QCOMPARE(model.currentCategoryId(), qint64(-1));
+    QCOMPARE(catIdSpy.count(), 1);
+    QCOMPARE(nameSpy.count(), 1);
+}
+
+void ArticleListModelTest::testSyncEngineInjection()
+{
+    SyncEngine syncEngine;
+    ArticleListModel model(&syncEngine);
+    model.setFilterMode(QStringLiteral("all"));
+    QCOMPARE(model.rowCount(), 3);
+
+    // Verify mark/star mutations enqueue pending actions in DB and call schedulePush safely
+    model.markAsReadById(1, true);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Read);
+    model.toggleStarredById(1);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->starred, true);
+    QVERIFY(!DatabaseManager::instance().getPendingActions().isEmpty());
+
+    // Verify SyncEngine signals trigger model updates
+    QSignalSpy dataSpy(&model, &ArticleListModel::dataChanged);
+    emit syncEngine.feedIconUpdated(10);
+    QCOMPARE(dataSpy.count(), 2);
+
+    Article a4;
+    a4.id = 4; a4.feedId = 20; a4.title = "A4"; a4.status = ArticleStatus::Unread;
+    DatabaseManager::instance().saveArticles({a4});
+    emit syncEngine.articlesUpdated(false);
+    QCOMPARE(model.rowCount(), 4);
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

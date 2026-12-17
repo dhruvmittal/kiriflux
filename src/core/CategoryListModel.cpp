@@ -3,10 +3,13 @@
 #include "SyncEngine.h"
 #include <QHash>
 
-CategoryListModel::CategoryListModel(QObject *parent)
+CategoryListModel::CategoryListModel(SyncEngine *syncEngine, QObject *parent)
     : QAbstractListModel(parent)
+    , m_syncEngine(syncEngine)
 {
-    connect(&SyncEngine::instance(), &SyncEngine::articlesUpdated, this, &CategoryListModel::refresh);
+    if (m_syncEngine) {
+        connect(m_syncEngine, &SyncEngine::articlesUpdated, this, &CategoryListModel::refresh);
+    }
     
     m_unreadUpdateTimer.setInterval(50);
     m_unreadUpdateTimer.setSingleShot(true);

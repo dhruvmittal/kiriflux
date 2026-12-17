@@ -4,6 +4,8 @@
 #include <QAbstractListModel>
 #include "DatabaseManager.h"
 
+class SyncEngine;
+
 class ArticleListModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -31,7 +33,7 @@ public:
     };
     Q_ENUM(Roles)
 
-    explicit ArticleListModel(QObject *parent = nullptr);
+    explicit ArticleListModel(SyncEngine *syncEngine = nullptr, QObject *parent = nullptr);
 
     Q_INVOKABLE int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -74,6 +76,7 @@ signals:
     void countChanged();
 
 private:
+    SyncEngine *m_syncEngine{nullptr};
     QList<Article> m_articles;
     qint64 m_currentFeedId = -1; // -1 for "All Articles"
     qint64 m_currentCategoryId = -1;

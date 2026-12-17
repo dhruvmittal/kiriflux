@@ -22,7 +22,8 @@ private slots:
         // Verify init succeeds
         QVERIFY(controller.init());
         
-        // Verify models are instantiated
+        // Verify models and SyncEngine are instantiated
+        QVERIFY(controller.syncEngine() != nullptr);
         QVERIFY(controller.feedListModel() != nullptr);
         QVERIFY(controller.articleListModel() != nullptr);
         QVERIFY(controller.categoryListModel() != nullptr);
@@ -30,7 +31,8 @@ private slots:
 
     void testContextRegistration() {
         AppController controller;
-        controller.init();
+        QVERIFY(controller.init());
+        controller.registerContextProperties(nullptr);
         QQmlApplicationEngine engine;
         
         controller.registerContextProperties(&engine);
@@ -39,7 +41,7 @@ private slots:
         QVERIFY(ctx != nullptr);
         
         // Check if context properties are correctly set
-        QVERIFY(ctx->contextProperty("syncEngine").value<QObject*>() != nullptr);
+        QCOMPARE(ctx->contextProperty("syncEngine").value<QObject*>(), controller.syncEngine());
         QVERIFY(ctx->contextProperty("networkManager").value<QObject*>() != nullptr);
         QVERIFY(ctx->contextProperty("settings").value<QObject*>() != nullptr);
         QVERIFY(ctx->contextProperty("appAboutData").isValid());

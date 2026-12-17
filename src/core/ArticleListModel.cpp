@@ -49,8 +49,9 @@ static QVariantMap articleToMap(const Article& article)
     return res;
 }
 
-ArticleListModel::ArticleListModel(QObject *parent)
+ArticleListModel::ArticleListModel(SyncEngine *syncEngine, QObject *parent)
     : QAbstractListModel(parent)
+    , m_syncEngine(syncEngine)
 {
     const QString savedMode = Settings::self()->filterMode();
     if (savedMode == QLatin1String("unread") || savedMode == QLatin1String("starred")) {
@@ -58,10 +59,12 @@ ArticleListModel::ArticleListModel(QObject *parent)
     } else {
         m_filterMode = QStringLiteral("all");
     }
-    
-    connect(&SyncEngine::instance(), &SyncEngine::articlesUpdated, this, &ArticleListModel::refresh);
-    connect(&SyncEngine::instance(), &SyncEngine::articleContentUpdated, this, &ArticleListModel::onArticleContentUpdated);
-    connect(&SyncEngine::instance(), &SyncEngine::feedIconUpdated, this, &ArticleListModel::onFeedIconUpdated);
+
+    if (m_syncEngine) {
+        connect(m_syncEngine, &SyncEngine::articlesUpdated, this, &ArticleListModel::refresh);
+        connect(m_syncEngine, &SyncEngine::articleContentUpdated, this, &ArticleListModel::onArticleContentUpdated);
+        connect(m_syncEngine, &SyncEngine::feedIconUpdated, this, &ArticleListModel::onFeedIconUpdated);
+    }
 
     refresh();
 }
@@ -137,12 +140,8 @@ void ArticleListModel::markArticlesAsReadByIds(const QList<qint64>& ids, bool re
 
     DatabaseManager::instance().markArticlesAsRead(ids, read);
 
-    if (read) {
-        for (qint64 id : ids) {
-            SyncEngine::instance().enqueueMarkAsRead(id);
-        }
-    } else {
-        SyncEngine::instance().updateArticlesStatus(ids, QStringLiteral("unread"));
+    if (m_syncEngine) {
+        m_syncEngine->schedulePush();
     }
 
     QSet<qint64> idSet(ids.begin(), ids.end());
@@ -211,7 +210,9 @@ void ArticleListModel::markAllAsRead()
 
     QList<qint64> unreadIds(unreadSet.begin(), unreadSet.end());
     DatabaseManager::instance().markArticlesAsRead(unreadIds, true);
-    SyncEngine::instance().updateArticlesStatus(unreadIds, QStringLiteral("read"));
+    if (m_syncEngine) {
+        m_syncEngine->schedulePush();
+    }
 
     // Update local state and notify UI
     for (int i = 0; i < m_articles.count(); ++i) {
@@ -259,7 +260,9 @@ void ArticleListModel::toggleStarredById(qint64 id)
     
     bool nextStarred = !currentStarred;
     DatabaseManager::instance().toggleStar(id, nextStarred);
-    SyncEngine::instance().toggleArticleBookmark(id);
+    if (m_syncEngine) {
+        m_syncEngine->schedulePush();
+    }
     
     if (foundInModel) {
         m_articles[modelIndex].starred = nextStarred;
@@ -296,6 +299,22 @@ void ArticleListModel::onFeedIconUpdated(qint64 feedId)
 
 void ArticleListModel::refresh(bool forceReset)
 {
+    bool selectionPruned = false;
+    if (m_currentFeedId != -1 && DatabaseManager::instance().getFeedTitle(m_currentFeedId).isEmpty()) {
+        m_currentFeedId = -1;
+        selectionPruned = true;
+        emit currentFeedIdChanged();
+    }
+    if (m_currentCategoryId != -1 && DatabaseManager::instance().getCategoryTitle(m_currentCategoryId).isEmpty()) {
+        m_currentCategoryId = -1;
+        selectionPruned = true;
+        emit currentCategoryIdChanged();
+    }
+    if (selectionPruned) {
+        forceReset = true;
+        emit currentNameChanged();
+    }
+
     ArticleStatus status = ArticleStatus::All;
     bool starred = false;
     decodeFilterMode(m_filterMode, status, starred);

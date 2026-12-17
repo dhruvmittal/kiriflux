@@ -8,7 +8,9 @@
 #include "NetworkManager.h"
 #include "kiriflux.h"
 #include <KAboutData>
+#include <QCoreApplication>
 #include <QDebug>
+#include <QTimer>
 
 AppController::AppController(QObject *parent)
     : QObject(parent)
@@ -33,11 +35,17 @@ bool AppController::init()
         }
     }
 
-    m_feedListModel = new FeedListModel(this);
-    m_articleListModel = new ArticleListModel(this);
-    m_categoryListModel = new CategoryListModel(this);
+    m_syncEngine = new SyncEngine(this);
+    if (auto *app = QCoreApplication::instance()) {
+        connect(app, &QCoreApplication::aboutToQuit, m_syncEngine, &SyncEngine::shutdown);
+    }
 
-    SyncEngine::instance().startIntervalSync();
+    m_feedListModel = new FeedListModel(m_syncEngine, this);
+    m_articleListModel = new ArticleListModel(m_syncEngine, this);
+    m_categoryListModel = new CategoryListModel(m_syncEngine, this);
+
+    m_syncEngine->startIntervalSync();
+    QTimer::singleShot(2000, m_syncEngine, &SyncEngine::startStartupSync);
     return true;
 }
 
@@ -47,7 +55,7 @@ void AppController::registerContextProperties(QQmlApplicationEngine* engine)
 
     QQmlContext* ctx = engine->rootContext();
     ctx->setContextProperty(QStringLiteral("databaseManager"), &DatabaseManager::instance());
-    ctx->setContextProperty(QStringLiteral("syncEngine"), &SyncEngine::instance());
+    ctx->setContextProperty(QStringLiteral("syncEngine"), m_syncEngine);
     ctx->setContextProperty(QStringLiteral("networkManager"), &NetworkManager::instance());
     ctx->setContextProperty(QStringLiteral("settings"), Settings::self());
     ctx->setContextProperty(QStringLiteral("appAboutData"), QVariant::fromValue(KAboutData::applicationData()));

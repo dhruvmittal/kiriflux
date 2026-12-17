@@ -3,11 +3,14 @@
 #include "SyncEngine.h"
 #include <QHash>
 
-FeedListModel::FeedListModel(QObject *parent)
+FeedListModel::FeedListModel(SyncEngine *syncEngine, QObject *parent)
     : QAbstractListModel(parent)
+    , m_syncEngine(syncEngine)
 {
-    connect(&SyncEngine::instance(), &SyncEngine::articlesUpdated, this, &FeedListModel::refresh);
-    connect(&SyncEngine::instance(), &SyncEngine::feedIconUpdated, this, &FeedListModel::onFeedIconUpdated);
+    if (m_syncEngine) {
+        connect(m_syncEngine, &SyncEngine::articlesUpdated, this, &FeedListModel::refresh);
+        connect(m_syncEngine, &SyncEngine::feedIconUpdated, this, &FeedListModel::onFeedIconUpdated);
+    }
     
     m_unreadUpdateTimer.setInterval(50);
     m_unreadUpdateTimer.setSingleShot(true);

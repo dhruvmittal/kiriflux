@@ -8,6 +8,7 @@
 class FeedListModel;
 class ArticleListModel;
 class CategoryListModel;
+class SyncEngine;
 
 class AppController : public QObject
 {
@@ -19,11 +20,13 @@ public:
     bool init();
     void registerContextProperties(QQmlApplicationEngine* engine);
 
+    SyncEngine* syncEngine() const { return m_syncEngine; }
     FeedListModel* feedListModel() const { return m_feedListModel; }
     ArticleListModel* articleListModel() const { return m_articleListModel; }
     CategoryListModel* categoryListModel() const { return m_categoryListModel; }
 
 private:
+    SyncEngine *m_syncEngine{nullptr};
     FeedListModel *m_feedListModel{nullptr};
     ArticleListModel *m_articleListModel{nullptr};
     CategoryListModel *m_categoryListModel{nullptr};

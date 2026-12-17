@@ -1,6 +1,7 @@
 #include <QtTest>
 #include "../src/core/CategoryListModel.h"
 #include "../src/core/DatabaseManager.h"
+#include "../src/core/SyncEngine.h"
 
 class CategoryListModelTest : public QObject
 {
@@ -8,16 +9,22 @@ class CategoryListModelTest : public QObject
 
 private slots:
     void initTestCase();
+    void init();
     void testModel();
     void testLargeIdNavigation();
+    void testSyncEngineInjection();
 };
 
 void CategoryListModelTest::initTestCase()
 {
     QStandardPaths::setTestModeEnabled(true);
     DatabaseManager::instance().initWithPath(QStringLiteral(":memory:"));
+}
+
+void CategoryListModelTest::init()
+{
     DatabaseManager::instance().clearAllData();
-    
+
     Category c1{1, "A-First", 10};
     Category c2{3000000000LL, "B-LargeId", 0};
     DatabaseManager::instance().saveCategories({c1, c2});
@@ -51,6 +58,18 @@ void CategoryListModelTest::testLargeIdNavigation()
     QCOMPARE(model.getPreviousCategoryId(-1), qint64(3000000000LL));
     QCOMPARE(model.getPreviousCategoryId(3000000000LL), qint64(1));
     QCOMPARE(model.getPreviousCategoryId(1), qint64(-1));
+}
+
+void CategoryListModelTest::testSyncEngineInjection()
+{
+    SyncEngine syncEngine;
+    CategoryListModel model(&syncEngine);
+    QCOMPARE(model.rowCount(), 2);
+
+    Category c3{2, "C-New", 0};
+    DatabaseManager::instance().saveCategories({c3});
+    emit syncEngine.articlesUpdated(false);
+    QCOMPARE(model.rowCount(), 3);
 }
 
 QTEST_GUILESS_MAIN(CategoryListModelTest)

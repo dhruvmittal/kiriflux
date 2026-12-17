@@ -15,10 +15,17 @@ QQC2.Dialog {
     anchors.centerIn: parent
 
     property string currentFontProperty: ""
+    property string initialApiUrl: ""
+    property string initialApiKey: ""
+
+    onOpened: {
+        initialApiUrl = settings.apiUrl;
+        initialApiKey = settings.apiKey;
+    }
 
     onAccepted: {
         settings.save();
-        syncEngine.forceSync();
+        syncEngine.onSettingsSaved(initialApiUrl, initialApiKey);
     }
 
     onRejected: {
@@ -211,12 +218,11 @@ QQC2.Dialog {
                         }
 
                         SettingLabel { text: i18n("Data Mode") }
-                        QQC2.CheckBox {
-                            id: cleanSyncCheck
-                            text: i18n("Clean Sync (Reset local state on sync, no server updates)")
-                            checked: settings.cleanSync
-                            Layout.fillWidth: true
-                            onToggled: settings.cleanSync = checked
+                        QQC2.Button {
+                            id: resetSyncButton
+                            text: i18n("Reset Local Cache & Resync")
+                            icon.name: "view-refresh"
+                            onClicked: resetSyncDialog.open()
                         }
                     }
 
@@ -445,5 +451,16 @@ QQC2.Dialog {
         text: i18n("Are you sure you want to clear the image cache? This will redownload images when articles are viewed.")
         buttons: MessageDialog.Ok | MessageDialog.Cancel
         onAccepted: networkManager.clearCache()
+    }
+
+    MessageDialog {
+        id: resetSyncDialog
+        title: i18n("Reset Local Cache & Resync")
+        text: i18n("This will clear your local article cache and pending offline changes, then re-download unread and starred articles from Miniflux. Continue?")
+        buttons: MessageDialog.Ok | MessageDialog.Cancel
+        onAccepted: {
+            syncEngine.resetAndResync();
+            settingsDialog.close();
+        }
     }
 }

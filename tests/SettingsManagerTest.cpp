@@ -33,6 +33,10 @@ private slots:
         // Verify font defaults never have negative sizes
         QVERIFY(s->articleViewTitleFont().pointSizeF() > 0 || s->articleViewTitleFont().pixelSize() > 0);
         QVERIFY(s->articleViewInfoFont().pointSizeF() > 0 || s->articleViewInfoFont().pixelSize() > 0);
+
+        // Verify removed kcfg entries are absent
+        QCOMPARE(s->metaObject()->indexOfProperty("cleanSync"), -1);
+        QCOMPARE(s->metaObject()->indexOfProperty("lastSyncTime"), -1);
     }
 
     void testPropertyChanges() {

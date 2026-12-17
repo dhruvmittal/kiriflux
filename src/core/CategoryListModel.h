@@ -5,6 +5,8 @@
 #include <QTimer>
 #include "DatabaseManager.h"
 
+class SyncEngine;
+
 class CategoryListModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -15,7 +17,7 @@ public:
         UnreadCountRole
     };
 
-    explicit CategoryListModel(QObject *parent = nullptr);
+    explicit CategoryListModel(SyncEngine *syncEngine = nullptr, QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -31,6 +33,7 @@ public slots:
 private:
     qint64 adjacentCategoryId(qint64 currentCategoryId, int delta) const;
 
+    SyncEngine *m_syncEngine{nullptr};
     QList<Category> m_categories;
     QTimer m_unreadUpdateTimer;
 };
