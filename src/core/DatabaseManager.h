@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QSqlDatabase>
 #include <QDateTime>
+#include <QHash>
+#include <QSet>
 #include <optional>
 
 struct Feed {
@@ -31,8 +33,8 @@ enum class ArticleStatus {
 };
 
 struct Article {
-    qint64 id;
-    qint64 feedId;
+    qint64 id = 0;
+    qint64 feedId = 0;
     QString title;
     QString author;
     QString content;
@@ -50,6 +52,15 @@ struct Article {
     bool operator==(const Article& other) const = default;
 };
 
+struct PendingAction {
+    qint64 entryId = 0;
+    QString field;
+    QString desiredValue;
+    qint64 revision = 1;
+
+    bool operator==(const PendingAction& other) const = default;
+};
+
 class DatabaseManager : public QObject
 {
     Q_OBJECT
@@ -60,7 +71,7 @@ public:
     bool initWithPath(const QString &dbPath);
     
     // Feeds
-    void saveFeeds(const QList<Feed>& feeds);
+    void saveFeeds(const QList<Feed>& feeds, bool pruneMissing = false);
     QList<Feed> getAllFeeds() const;
     QString getFeedTitle(qint64 feedId) const;
     QList<qint64> getFeedIdsMissingIcons() const;
@@ -68,25 +79,38 @@ public:
     QString getFeedIconData(qint64 feedId) const;
 
     // Categories
-    void saveCategories(const QList<Category>& categories);
+    void saveCategories(const QList<Category>& categories, bool pruneMissing = false);
     QList<Category> getAllCategories() const;
     QString getCategoryTitle(qint64 categoryId) const;
 
     // Articles
-    void saveArticles(const QList<Article>& articles);
+    bool saveArticles(const QList<Article>& articles, bool skipNewRead = false);
     QList<Article> getArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, int limit = -1, int offset = 0) const;
     int countArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false) const;
     QList<qint64> getUnreadArticleIds(qint64 feedId = -1, qint64 categoryId = -1, bool filterStarred = false) const;
+    QHash<qint64, int> getUnreadCountsByFeed() const;
+    bool reconcileUnreadIds(const QSet<qint64>& serverUnreadIds, qint64 feedId = -1);
+    bool reconcileStarredIds(const QSet<qint64>& serverStarredIds);
     Q_INVOKABLE void clearAllData();
     std::optional<Article> getArticleById(qint64 id) const;
     
-    void markAsRead(qint64 articleId, bool read);
-    void markArticlesAsRead(const QList<qint64>& articleIds, bool read);
-    void toggleStar(qint64 articleId, bool starred);
+    void markAsRead(qint64 articleId, bool read, bool enqueuePending = true);
+    void markArticlesAsRead(const QList<qint64>& articleIds, bool read, bool enqueuePending = true, bool emitSignal = true);
+    void toggleStar(qint64 articleId, bool starred, bool enqueuePending = true);
     void updateArticleContent(qint64 articleId, const QString& content);
     void purgeOldReadArticles(int days = 7);
     void vacuum();
     Q_INVOKABLE void optimizeDatabase();
+
+    // Sync state & outbox
+    QString getSyncState(const QString& key, const QString& defaultValue = {}) const;
+    void setSyncState(const QString& key, const QString& value);
+    QList<PendingAction> getPendingActions() const;
+    bool hasPendingActionsForFeed(qint64 feedId) const;
+    QSet<qint64> getFeedIdsWithPendingActions() const;
+    void deletePendingAction(qint64 entryId, const QString& field, qint64 expectedRevision);
+    void deletePendingActions(const QList<PendingAction>& actions);
+    void clearPendingActions();
 
 signals:
     void unreadCountsChanged();

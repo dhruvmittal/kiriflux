@@ -9,9 +9,39 @@
 #include <QSqlQuery>
 #include <QDebug>
 #include <QDateTime>
+#include <algorithm>
 #include "KirifluxLogging.h"
 
 static const QString kConnectionName = QStringLiteral("kiriflux_main");
+static constexpr int kSqlBatchSize = 500;
+
+static bool deleteIdsInBatches(QSqlDatabase& db, const QString& tableName, const QString& idColumn, const QList<qint64>& ids)
+{
+    if (ids.isEmpty()) {
+        return true;
+    }
+
+    for (int offset = 0; offset < ids.size(); offset += kSqlBatchSize) {
+        const int count = std::min(kSqlBatchSize, static_cast<int>(ids.size()) - offset);
+        QStringList placeholders;
+        placeholders.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            placeholders.append(QStringLiteral("?"));
+        }
+
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral("DELETE FROM %1 WHERE %2 IN (%3)")
+                          .arg(tableName, idColumn, placeholders.join(QStringLiteral(", "))));
+        for (int i = 0; i < count; ++i) {
+            query.addBindValue(ids.at(offset + i));
+        }
+        if (!query.exec()) {
+            qCWarning(KIRIFLUX_DB) << "Failed batch delete on" << tableName << ":" << query.lastError().text();
+            return false;
+        }
+    }
+    return true;
+}
 
 DatabaseManager& DatabaseManager::instance()
 {
@@ -64,6 +94,7 @@ QSqlDatabase DatabaseManager::getDb() const
     
     QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), kConnectionName);
     db.setDatabaseName(m_dbPath);
+    db.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=5000"));
 
     if (!db.open()) {
         qCWarning(KIRIFLUX_DB) << "Failed to open database:" << db.lastError().text();
@@ -169,6 +200,47 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
         }
     }
 
+    if (schemaVersion < 3) {
+        if (!db.transaction()) {
+            qWarning() << "Failed to start schema v3 migration transaction:" << db.lastError().text();
+            return false;
+        }
+        bool v3Ok = true;
+        if (!query.exec(QStringLiteral(
+                "CREATE TABLE IF NOT EXISTS sync_state ("
+                "key TEXT PRIMARY KEY, "
+                "value TEXT NOT NULL"
+                ")"))) {
+            qWarning() << "Failed to create sync_state table:" << query.lastError().text();
+            v3Ok = false;
+        }
+        if (v3Ok && !query.exec(QStringLiteral(
+                "CREATE TABLE IF NOT EXISTS pending_actions ("
+                "entry_id INTEGER NOT NULL, "
+                "field TEXT NOT NULL, "
+                "desired_value TEXT NOT NULL, "
+                "revision INTEGER NOT NULL DEFAULT 1, "
+                "updated_at INTEGER NOT NULL, "
+                "PRIMARY KEY (entry_id, field)"
+                ")"))) {
+            qWarning() << "Failed to create pending_actions table:" << query.lastError().text();
+            v3Ok = false;
+        }
+        if (v3Ok && !query.exec(QStringLiteral("PRAGMA user_version = 3"))) {
+            qWarning() << "Failed to set PRAGMA user_version = 3:" << query.lastError().text();
+            v3Ok = false;
+        }
+        if (v3Ok) {
+            if (!db.commit()) {
+                qWarning() << "Failed to commit schema v3 migration:" << db.lastError().text();
+                return false;
+            }
+        } else {
+            db.rollback();
+            return false;
+        }
+    }
+
     // Add index for faster sorting by time
     if (!query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_articles_published_at ON articles(published_at DESC)"))) {
         qWarning() << "Failed to create articles index:" << query.lastError().text();
@@ -190,7 +262,7 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
     }
     if (query.next() && query.value(0).toInt() == 0) {
         Article welcome;
-        welcome.id = 1;
+        welcome.id = -1;
         welcome.feedId = -1;
         welcome.title = QStringLiteral("Welcome to Kiriflux!");
         welcome.author = QStringLiteral("Kiriflux Team");
@@ -204,7 +276,7 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
     return true;
 }
 
-void DatabaseManager::saveFeeds(const QList<Feed>& feeds)
+void DatabaseManager::saveFeeds(const QList<Feed>& feeds, bool pruneMissing)
 {
     QSqlDatabase db = getDb();
     if (!db.transaction()) {
@@ -236,6 +308,57 @@ void DatabaseManager::saveFeeds(const QList<Feed>& feeds)
             qWarning() << "Failed to save feed:" << query.lastError().text();
             allOk = false;
             break;
+        }
+    }
+
+    if (allOk && pruneMissing) {
+        if (feeds.isEmpty()) {
+            QSqlQuery delFeeds(db);
+            if (!delFeeds.exec(QStringLiteral("DELETE FROM feeds"))) {
+                qWarning() << "Failed to prune all feeds:" << delFeeds.lastError().text();
+                allOk = false;
+            }
+        } else {
+            QSet<qint64> incomingIds;
+            incomingIds.reserve(feeds.size());
+            for (const auto& feed : feeds) {
+                incomingIds.insert(feed.id);
+            }
+
+            QList<qint64> missingFeedIds;
+            QSqlQuery existingQuery(db);
+            if (!existingQuery.exec(QStringLiteral("SELECT id FROM feeds"))) {
+                qWarning() << "Failed to query existing feeds for pruning:" << existingQuery.lastError().text();
+                allOk = false;
+            } else {
+                while (existingQuery.next()) {
+                    const qint64 existingId = existingQuery.value(0).toLongLong();
+                    if (!incomingIds.contains(existingId)) {
+                        missingFeedIds.append(existingId);
+                    }
+                }
+                if (!deleteIdsInBatches(db, QStringLiteral("feeds"), QStringLiteral("id"), missingFeedIds)) {
+                    allOk = false;
+                }
+            }
+        }
+
+        if (allOk) {
+            QSqlQuery orphanPending(db);
+            if (!orphanPending.exec(QStringLiteral(
+                    "DELETE FROM pending_actions "
+                    "WHERE entry_id IN (SELECT id FROM articles WHERE feed_id > 0 AND feed_id NOT IN (SELECT id FROM feeds))"))) {
+                qWarning() << "Failed to delete orphaned pending actions:" << orphanPending.lastError().text();
+                allOk = false;
+            }
+        }
+        if (allOk) {
+            QSqlQuery orphanArticles(db);
+            if (!orphanArticles.exec(QStringLiteral(
+                    "DELETE FROM articles WHERE feed_id > 0 AND feed_id NOT IN (SELECT id FROM feeds)"))) {
+                qWarning() << "Failed to delete orphaned articles:" << orphanArticles.lastError().text();
+                allOk = false;
+            }
         }
     }
 
@@ -322,7 +445,7 @@ QString DatabaseManager::getFeedIconData(qint64 feedId) const
     return {};
 }
 
-void DatabaseManager::saveCategories(const QList<Category>& categories)
+void DatabaseManager::saveCategories(const QList<Category>& categories, bool pruneMissing)
 {
     QSqlDatabase db = getDb();
     if (!db.transaction()) {
@@ -332,8 +455,9 @@ void DatabaseManager::saveCategories(const QList<Category>& categories)
 
     QSqlQuery query(db);
     query.prepare(QStringLiteral(
-        "INSERT OR REPLACE INTO categories (id, title) "
-        "VALUES (?, ?)"));
+        "INSERT INTO categories (id, title) "
+        "VALUES (?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET title = excluded.title"));
 
     bool allOk = true;
     for (const auto& category : categories) {
@@ -343,6 +467,39 @@ void DatabaseManager::saveCategories(const QList<Category>& categories)
             qWarning() << "Failed to save category:" << query.lastError().text();
             allOk = false;
             break;
+        }
+    }
+
+    if (allOk && pruneMissing) {
+        if (categories.isEmpty()) {
+            QSqlQuery delCats(db);
+            if (!delCats.exec(QStringLiteral("DELETE FROM categories"))) {
+                qWarning() << "Failed to prune all categories:" << delCats.lastError().text();
+                allOk = false;
+            }
+        } else {
+            QSet<qint64> incomingIds;
+            incomingIds.reserve(categories.size());
+            for (const auto& cat : categories) {
+                incomingIds.insert(cat.id);
+            }
+
+            QList<qint64> missingCatIds;
+            QSqlQuery existingQuery(db);
+            if (!existingQuery.exec(QStringLiteral("SELECT id FROM categories"))) {
+                qWarning() << "Failed to query existing categories for pruning:" << existingQuery.lastError().text();
+                allOk = false;
+            } else {
+                while (existingQuery.next()) {
+                    const qint64 existingId = existingQuery.value(0).toLongLong();
+                    if (!incomingIds.contains(existingId)) {
+                        missingCatIds.append(existingId);
+                    }
+                }
+                if (!deleteIdsInBatches(db, QStringLiteral("categories"), QStringLiteral("id"), missingCatIds)) {
+                    allOk = false;
+                }
+            }
         }
     }
 
@@ -389,43 +546,167 @@ QString DatabaseManager::getCategoryTitle(qint64 categoryId) const
     return {};
 }
 
-void DatabaseManager::saveArticles(const QList<Article>& articles)
+bool DatabaseManager::saveArticles(const QList<Article>& articles, bool skipNewRead)
 {
-    // shortcut: synchronous SQLite writes on main thread; move to a dedicated worker QThread if single-sync writes exceed ~50ms on large feeds
+    if (articles.isEmpty()) {
+        return false;
+    }
+
     QSqlDatabase db = getDb();
     if (!db.transaction()) {
         qWarning() << "Failed to start transaction for articles:" << db.lastError().text();
-        return;
+        return false;
     }
 
-    QSqlQuery query(db);
-    query.prepare(QStringLiteral(
-        "INSERT OR REPLACE INTO articles (id, feed_id, title, author, content, url, published_at, status, starred) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+    bool anyChanged = false;
+    const bool hasRealArticle = std::any_of(articles.cbegin(), articles.cend(), [](const Article& a) {
+        return a.feedId > 0;
+    });
+    if (hasRealArticle) {
+        QSqlQuery delWelcome(db);
+        if (!delWelcome.exec(QStringLiteral("DELETE FROM articles WHERE feed_id <= 0"))) {
+            qWarning() << "Failed to remove synthetic welcome rows:" << delWelcome.lastError().text();
+            db.rollback();
+            return false;
+        }
+        if (delWelcome.numRowsAffected() > 0) {
+            anyChanged = true;
+        }
+    }
+
+    QSqlQuery upsertQuery(db);
+    upsertQuery.prepare(QStringLiteral(
+        "INSERT INTO articles (id, feed_id, title, author, content, url, published_at, status, starred) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET "
+        "feed_id = excluded.feed_id, "
+        "title = excluded.title, "
+        "author = excluded.author, "
+        "content = excluded.content, "
+        "url = excluded.url, "
+        "published_at = excluded.published_at, "
+        "status = CASE "
+        "    WHEN EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'status') "
+        "    THEN articles.status "
+        "    ELSE excluded.status "
+        "END, "
+        "starred = CASE "
+        "    WHEN EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'starred') "
+        "    THEN articles.starred "
+        "    ELSE excluded.starred "
+        "END "
+        "WHERE "
+        "articles.feed_id IS NOT excluded.feed_id "
+        "OR articles.title IS NOT excluded.title "
+        "OR articles.author IS NOT excluded.author "
+        "OR articles.content IS NOT excluded.content "
+        "OR articles.url IS NOT excluded.url "
+        "OR articles.published_at IS NOT excluded.published_at "
+        "OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'status') "
+        "    AND (articles.status IS NULL OR CAST(articles.status AS INTEGER) != CAST(excluded.status AS INTEGER))) "
+        "OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'starred') "
+        "    AND (articles.starred IS NULL OR CAST(articles.starred AS INTEGER) != CAST(excluded.starred AS INTEGER)))"));
+
+    QSqlQuery updateOnlyQuery(db);
+    updateOnlyQuery.prepare(QStringLiteral(
+        "UPDATE articles SET "
+        "feed_id = ?, "
+        "title = ?, "
+        "author = ?, "
+        "content = ?, "
+        "url = ?, "
+        "published_at = ?, "
+        "status = CASE "
+        "    WHEN EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'status') "
+        "    THEN articles.status "
+        "    ELSE ? "
+        "END, "
+        "starred = CASE "
+        "    WHEN EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'starred') "
+        "    THEN articles.starred "
+        "    ELSE ? "
+        "END "
+        "WHERE id = ? "
+        "AND ("
+        "    feed_id IS NOT ? "
+        "    OR title IS NOT ? "
+        "    OR author IS NOT ? "
+        "    OR content IS NOT ? "
+        "    OR url IS NOT ? "
+        "    OR published_at IS NOT ? "
+        "    OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'status') "
+        "        AND (status IS NULL OR CAST(status AS INTEGER) != ?)) "
+        "    OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'starred') "
+        "        AND (starred IS NULL OR CAST(starred AS INTEGER) != ?))"
+        ")"));
 
     bool allOk = true;
     for (const auto& article : articles) {
-        query.bindValue(0, article.id);
-        query.bindValue(1, article.feedId);
-        query.bindValue(2, article.title);
-        query.bindValue(3, article.author);
-        query.bindValue(4, article.content);
-        query.bindValue(5, article.url);
-        query.bindValue(6, article.publishedAt.toUTC().toString(Qt::ISODate));
-        query.bindValue(7, static_cast<int>(article.status));
-        query.bindValue(8, article.starred ? 1 : 0);
-        if (!query.exec()) {
-            qWarning() << "Failed to save article:" << query.lastError().text();
-            allOk = false;
-            break;
+        const QString publishedIso = article.publishedAt.toUTC().toString(Qt::ISODate);
+        const int statusInt = static_cast<int>(article.status);
+        const int starredInt = article.starred ? 1 : 0;
+
+        const bool useUpdateOnly = skipNewRead
+            && (article.status == ArticleStatus::Read || article.status == ArticleStatus::Removed)
+            && !article.starred;
+
+        if (useUpdateOnly) {
+            updateOnlyQuery.bindValue(0, article.feedId);
+            updateOnlyQuery.bindValue(1, article.title);
+            updateOnlyQuery.bindValue(2, article.author);
+            updateOnlyQuery.bindValue(3, article.content);
+            updateOnlyQuery.bindValue(4, article.url);
+            updateOnlyQuery.bindValue(5, publishedIso);
+            updateOnlyQuery.bindValue(6, statusInt);
+            updateOnlyQuery.bindValue(7, starredInt);
+            updateOnlyQuery.bindValue(8, article.id);
+            updateOnlyQuery.bindValue(9, article.feedId);
+            updateOnlyQuery.bindValue(10, article.title);
+            updateOnlyQuery.bindValue(11, article.author);
+            updateOnlyQuery.bindValue(12, article.content);
+            updateOnlyQuery.bindValue(13, article.url);
+            updateOnlyQuery.bindValue(14, publishedIso);
+            updateOnlyQuery.bindValue(15, statusInt);
+            updateOnlyQuery.bindValue(16, starredInt);
+            if (!updateOnlyQuery.exec()) {
+                qWarning() << "Failed to update article:" << updateOnlyQuery.lastError().text();
+                allOk = false;
+                break;
+            }
+            if (updateOnlyQuery.numRowsAffected() > 0) {
+                anyChanged = true;
+            }
+        } else {
+            upsertQuery.bindValue(0, article.id);
+            upsertQuery.bindValue(1, article.feedId);
+            upsertQuery.bindValue(2, article.title);
+            upsertQuery.bindValue(3, article.author);
+            upsertQuery.bindValue(4, article.content);
+            upsertQuery.bindValue(5, article.url);
+            upsertQuery.bindValue(6, publishedIso);
+            upsertQuery.bindValue(7, statusInt);
+            upsertQuery.bindValue(8, starredInt);
+            if (!upsertQuery.exec()) {
+                qWarning() << "Failed to save article:" << upsertQuery.lastError().text();
+                allOk = false;
+                break;
+            }
+            if (upsertQuery.numRowsAffected() > 0) {
+                anyChanged = true;
+            }
         }
     }
 
     if (allOk) {
-        db.commit();
-    } else {
-        db.rollback();
+        if (!db.commit()) {
+            qWarning() << "Failed to commit articles transaction:" << db.lastError().text();
+            return false;
+        }
+        return anyChanged;
     }
+
+    db.rollback();
+    return false;
 }
 
 static Article articleFromQuery(const QSqlQuery& query)
@@ -555,6 +836,152 @@ QList<qint64> DatabaseManager::getUnreadArticleIds(qint64 feedId, qint64 categor
     return ids;
 }
 
+QHash<qint64, int> DatabaseManager::getUnreadCountsByFeed() const
+{
+    QHash<qint64, int> counts;
+    QSqlQuery query(getDb());
+    if (query.exec(QStringLiteral(
+            "SELECT a.feed_id, COUNT(*) "
+            "FROM articles a "
+            "WHERE a.status = 0 AND a.feed_id > 0 "
+            "GROUP BY a.feed_id"))) {
+        while (query.next()) {
+            counts.insert(query.value(0).toLongLong(), query.value(1).toInt());
+        }
+    }
+    return counts;
+}
+
+bool DatabaseManager::reconcileUnreadIds(const QSet<qint64>& serverUnreadIds, qint64 feedId)
+{
+    QSqlDatabase db = getDb();
+    QSet<qint64> pendingStatusIds;
+    {
+        QSqlQuery pendingQuery(db);
+        if (!pendingQuery.exec(QStringLiteral("SELECT entry_id FROM pending_actions WHERE field = 'status'"))) {
+            qCWarning(KIRIFLUX_DB) << "Failed to query pending status actions:" << pendingQuery.lastError().text();
+            return false;
+        }
+        while (pendingQuery.next()) {
+            pendingStatusIds.insert(pendingQuery.value(0).toLongLong());
+        }
+    }
+
+    const QList<qint64> localUnreadIds = getUnreadArticleIds(feedId, -1, false);
+    QList<qint64> toMarkRead;
+    for (qint64 id : localUnreadIds) {
+        if (id > 0 && !serverUnreadIds.contains(id) && !pendingStatusIds.contains(id)) {
+            toMarkRead.append(id);
+        }
+    }
+
+    if (toMarkRead.isEmpty()) {
+        return false;
+    }
+
+    if (!db.transaction()) {
+        return false;
+    }
+
+    QSqlQuery updateQuery(db);
+    updateQuery.prepare(QStringLiteral("UPDATE articles SET status = ? WHERE id = ? AND CAST(status AS INTEGER) != ?"));
+    const int readInt = static_cast<int>(ArticleStatus::Read);
+
+    bool allOk = true;
+    bool anyChanged = false;
+    for (qint64 id : toMarkRead) {
+        updateQuery.bindValue(0, readInt);
+        updateQuery.bindValue(1, id);
+        updateQuery.bindValue(2, readInt);
+        if (!updateQuery.exec()) {
+            qCWarning(KIRIFLUX_DB) << "Failed to reconcile unread article:" << id << updateQuery.lastError().text();
+            allOk = false;
+            break;
+        }
+        if (updateQuery.numRowsAffected() > 0) {
+            anyChanged = true;
+        }
+    }
+
+    if (allOk) {
+        if (!db.commit()) {
+            qCWarning(KIRIFLUX_DB) << "Failed to commit reconcileUnreadIds:" << db.lastError().text();
+            return false;
+        }
+        return anyChanged;
+    }
+
+    db.rollback();
+    return false;
+}
+
+bool DatabaseManager::reconcileStarredIds(const QSet<qint64>& serverStarredIds)
+{
+    QSqlDatabase db = getDb();
+    QSet<qint64> pendingStarredIds;
+    {
+        QSqlQuery pendingQuery(db);
+        if (!pendingQuery.exec(QStringLiteral("SELECT entry_id FROM pending_actions WHERE field = 'starred'"))) {
+            qCWarning(KIRIFLUX_DB) << "Failed to query pending starred actions:" << pendingQuery.lastError().text();
+            return false;
+        }
+        while (pendingQuery.next()) {
+            pendingStarredIds.insert(pendingQuery.value(0).toLongLong());
+        }
+    }
+
+    QList<qint64> toUnstar;
+    {
+        QSqlQuery starredQuery(db);
+        if (!starredQuery.exec(QStringLiteral("SELECT id FROM articles WHERE starred = 1 AND id > 0"))) {
+            qCWarning(KIRIFLUX_DB) << "Failed to query local starred articles:" << starredQuery.lastError().text();
+            return false;
+        }
+        while (starredQuery.next()) {
+            const qint64 id = starredQuery.value(0).toLongLong();
+            if (!serverStarredIds.contains(id) && !pendingStarredIds.contains(id)) {
+                toUnstar.append(id);
+            }
+        }
+    }
+
+    if (toUnstar.isEmpty()) {
+        return false;
+    }
+
+    if (!db.transaction()) {
+        return false;
+    }
+
+    QSqlQuery updateQuery(db);
+    updateQuery.prepare(QStringLiteral("UPDATE articles SET starred = 0 WHERE id = ? AND CAST(starred AS INTEGER) != 0"));
+
+    bool allOk = true;
+    bool anyChanged = false;
+    for (qint64 id : toUnstar) {
+        updateQuery.bindValue(0, id);
+        if (!updateQuery.exec()) {
+            qCWarning(KIRIFLUX_DB) << "Failed to reconcile starred article:" << id << updateQuery.lastError().text();
+            allOk = false;
+            break;
+        }
+        if (updateQuery.numRowsAffected() > 0) {
+            anyChanged = true;
+        }
+    }
+
+    if (allOk) {
+        if (!db.commit()) {
+            qCWarning(KIRIFLUX_DB) << "Failed to commit reconcileStarredIds:" << db.lastError().text();
+            return false;
+        }
+        return anyChanged;
+    }
+
+    db.rollback();
+    return false;
+}
+
 std::optional<Article> DatabaseManager::getArticleById(qint64 id) const
 {
     QSqlQuery query(getDb());
@@ -581,15 +1008,17 @@ void DatabaseManager::clearAllData()
     if (!query.exec(QStringLiteral("DELETE FROM articles"))) qWarning() << "Clear articles failed:" << query.lastError().text();
     if (!query.exec(QStringLiteral("DELETE FROM feeds"))) qWarning() << "Clear feeds failed:" << query.lastError().text();
     if (!query.exec(QStringLiteral("DELETE FROM categories"))) qWarning() << "Clear categories failed:" << query.lastError().text();
+    if (!query.exec(QStringLiteral("DELETE FROM sync_state"))) qWarning() << "Clear sync_state failed:" << query.lastError().text();
+    if (!query.exec(QStringLiteral("DELETE FROM pending_actions"))) qWarning() << "Clear pending_actions failed:" << query.lastError().text();
     db.commit();
 }
 
-void DatabaseManager::markAsRead(qint64 articleId, bool read)
+void DatabaseManager::markAsRead(qint64 articleId, bool read, bool enqueuePending)
 {
-    markArticlesAsRead({articleId}, read);
+    markArticlesAsRead({articleId}, read, enqueuePending, true);
 }
 
-void DatabaseManager::markArticlesAsRead(const QList<qint64>& articleIds, bool read)
+void DatabaseManager::markArticlesAsRead(const QList<qint64>& articleIds, bool read, bool enqueuePending, bool emitSignal)
 {
     if (articleIds.isEmpty()) return;
 
@@ -598,7 +1027,21 @@ void DatabaseManager::markArticlesAsRead(const QList<qint64>& articleIds, bool r
     
     QSqlQuery query(db);
     query.prepare(QStringLiteral("UPDATE articles SET status = ? WHERE id = ?"));
-    int statusInt = read ? static_cast<int>(ArticleStatus::Read) : static_cast<int>(ArticleStatus::Unread);
+    const int statusInt = read ? static_cast<int>(ArticleStatus::Read) : static_cast<int>(ArticleStatus::Unread);
+
+    QSqlQuery pendingQuery(db);
+    if (enqueuePending) {
+        pendingQuery.prepare(QStringLiteral(
+            "INSERT INTO pending_actions (entry_id, field, desired_value, revision, updated_at) "
+            "VALUES (?, 'status', ?, 1, ?) "
+            "ON CONFLICT(entry_id, field) DO UPDATE SET "
+            "desired_value = excluded.desired_value, "
+            "revision = pending_actions.revision + 1, "
+            "updated_at = excluded.updated_at"));
+    }
+
+    const QString desiredValue = read ? QStringLiteral("read") : QStringLiteral("unread");
+    const qint64 nowEpoch = QDateTime::currentSecsSinceEpoch();
 
     bool allOk = true;
     for (qint64 id : articleIds) {
@@ -609,24 +1052,68 @@ void DatabaseManager::markArticlesAsRead(const QList<qint64>& articleIds, bool r
             allOk = false;
             break;
         }
+        if (enqueuePending && id > 0) {
+            pendingQuery.bindValue(0, id);
+            pendingQuery.bindValue(1, desiredValue);
+            pendingQuery.bindValue(2, nowEpoch);
+            if (!pendingQuery.exec()) {
+                qCWarning(KIRIFLUX_DB) << "Failed to enqueue pending status action:" << id << pendingQuery.lastError().text();
+                allOk = false;
+                break;
+            }
+        }
     }
 
     if (allOk) {
-        db.commit();
-        emit unreadCountsChanged();
+        if (db.commit()) {
+            if (emitSignal) {
+                emit unreadCountsChanged();
+            }
+        } else {
+            qCWarning(KIRIFLUX_DB) << "Failed to commit markArticlesAsRead:" << db.lastError().text();
+        }
     } else {
         db.rollback();
     }
 }
 
-void DatabaseManager::toggleStar(qint64 articleId, bool starred)
+void DatabaseManager::toggleStar(qint64 articleId, bool starred, bool enqueuePending)
 {
-    QSqlQuery query(getDb());
+    QSqlDatabase db = getDb();
+    if (!db.transaction()) return;
+
+    QSqlQuery query(db);
     query.prepare(QStringLiteral("UPDATE articles SET starred = ? WHERE id = ?"));
-    query.addBindValue(starred);
+    query.addBindValue(starred ? 1 : 0);
     query.addBindValue(articleId);
-    if (!query.exec()) {
+
+    bool allOk = query.exec();
+    if (!allOk) {
         qCWarning(KIRIFLUX_DB) << "Failed to toggle star:" << query.lastError().text();
+    }
+
+    if (allOk && enqueuePending && articleId > 0) {
+        QSqlQuery pendingQuery(db);
+        pendingQuery.prepare(QStringLiteral(
+            "INSERT INTO pending_actions (entry_id, field, desired_value, revision, updated_at) "
+            "VALUES (?, 'starred', ?, 1, ?) "
+            "ON CONFLICT(entry_id, field) DO UPDATE SET "
+            "desired_value = excluded.desired_value, "
+            "revision = pending_actions.revision + 1, "
+            "updated_at = excluded.updated_at"));
+        pendingQuery.bindValue(0, articleId);
+        pendingQuery.bindValue(1, starred ? QStringLiteral("1") : QStringLiteral("0"));
+        pendingQuery.bindValue(2, QDateTime::currentSecsSinceEpoch());
+        if (!pendingQuery.exec()) {
+            qCWarning(KIRIFLUX_DB) << "Failed to enqueue pending starred action:" << articleId << pendingQuery.lastError().text();
+            allOk = false;
+        }
+    }
+
+    if (allOk) {
+        db.commit();
+    } else {
+        db.rollback();
     }
 }
 
@@ -650,7 +1137,8 @@ void DatabaseManager::purgeOldReadArticles(int days)
         "DELETE FROM articles "
         "WHERE status = ? "
         "AND starred = 0 "
-        "AND published_at < ?"));
+        "AND published_at < ? "
+        "AND id NOT IN (SELECT entry_id FROM pending_actions)"));
     query.addBindValue(static_cast<int>(ArticleStatus::Read));
     query.addBindValue(cutoff.toString(Qt::ISODate));
     
@@ -682,4 +1170,128 @@ void DatabaseManager::optimizeDatabase()
     vacuum();
     Settings::self()->setLastVacuumDate(QDateTime::currentDateTime());
     Settings::self()->save();
+}
+
+QString DatabaseManager::getSyncState(const QString& key, const QString& defaultValue) const
+{
+    QSqlQuery query(getDb());
+    query.prepare(QStringLiteral("SELECT value FROM sync_state WHERE key = ?"));
+    query.addBindValue(key);
+    if (query.exec() && query.next()) {
+        return query.value(0).toString();
+    }
+    return defaultValue;
+}
+
+void DatabaseManager::setSyncState(const QString& key, const QString& value)
+{
+    QSqlQuery query(getDb());
+    query.prepare(QStringLiteral(
+        "INSERT INTO sync_state (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"));
+    query.addBindValue(key);
+    query.addBindValue(value);
+    if (!query.exec()) {
+        qCWarning(KIRIFLUX_DB) << "Failed to set sync state:" << key << query.lastError().text();
+    }
+}
+
+QList<PendingAction> DatabaseManager::getPendingActions() const
+{
+    QList<PendingAction> actions;
+    QSqlQuery query(getDb());
+    if (query.exec(QStringLiteral(
+            "SELECT entry_id, field, desired_value, revision "
+            "FROM pending_actions "
+            "ORDER BY updated_at ASC, entry_id ASC, field ASC"))) {
+        while (query.next()) {
+            actions.append({
+                query.value(0).toLongLong(),
+                query.value(1).toString(),
+                query.value(2).toString(),
+                query.value(3).toLongLong()
+            });
+        }
+    }
+    return actions;
+}
+
+bool DatabaseManager::hasPendingActionsForFeed(qint64 feedId) const
+{
+    QSqlQuery query(getDb());
+    query.prepare(QStringLiteral(
+        "SELECT 1 FROM pending_actions p "
+        "INNER JOIN articles a ON a.id = p.entry_id "
+        "WHERE a.feed_id = ? LIMIT 1"));
+    query.addBindValue(feedId);
+    return query.exec() && query.next();
+}
+
+QSet<qint64> DatabaseManager::getFeedIdsWithPendingActions() const
+{
+    QSet<qint64> feedIds;
+    QSqlQuery query(getDb());
+    if (query.exec(QStringLiteral(
+            "SELECT DISTINCT a.feed_id FROM pending_actions p "
+            "INNER JOIN articles a ON a.id = p.entry_id "
+            "WHERE a.feed_id > 0"))) {
+        while (query.next()) {
+            feedIds.insert(query.value(0).toLongLong());
+        }
+    }
+    return feedIds;
+}
+
+void DatabaseManager::deletePendingAction(qint64 entryId, const QString& field, qint64 expectedRevision)
+{
+    QSqlQuery query(getDb());
+    query.prepare(QStringLiteral(
+        "DELETE FROM pending_actions WHERE entry_id = ? AND field = ? AND revision = ?"));
+    query.addBindValue(entryId);
+    query.addBindValue(field);
+    query.addBindValue(expectedRevision);
+    if (!query.exec()) {
+        qCWarning(KIRIFLUX_DB) << "Failed to delete pending action:" << entryId << field << query.lastError().text();
+    }
+}
+
+void DatabaseManager::deletePendingActions(const QList<PendingAction>& actions)
+{
+    if (actions.isEmpty()) return;
+
+    QSqlDatabase db = getDb();
+    if (!db.transaction()) {
+        qCWarning(KIRIFLUX_DB) << "Failed to start transaction for deletePendingActions:" << db.lastError().text();
+        return;
+    }
+
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+        "DELETE FROM pending_actions WHERE entry_id = ? AND field = ? AND revision = ?"));
+
+    bool allOk = true;
+    for (const auto& action : actions) {
+        query.bindValue(0, action.entryId);
+        query.bindValue(1, action.field);
+        query.bindValue(2, action.revision);
+        if (!query.exec()) {
+            qCWarning(KIRIFLUX_DB) << "Failed to delete pending action in batch:" << action.entryId << action.field << query.lastError().text();
+            allOk = false;
+            break;
+        }
+    }
+
+    if (allOk) {
+        db.commit();
+    } else {
+        db.rollback();
+    }
+}
+
+void DatabaseManager::clearPendingActions()
+{
+    QSqlQuery query(getDb());
+    if (!query.exec(QStringLiteral("DELETE FROM pending_actions"))) {
+        qCWarning(KIRIFLUX_DB) << "Failed to clear pending actions:" << query.lastError().text();
+    }
 }

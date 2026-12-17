@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QSignalSpy>
 #include <QSqlQuery>
 #include "../src/core/DatabaseManager.h"
 
@@ -9,6 +10,8 @@ class DatabaseManagerTest : public QObject
 private slots:
     void initTestCase();
     void testInit();
+    void testV2ToV3Migration();
+    void testSyncState();
     void testCategories();
     void testFeeds();
     void testFeedIconsAndMigration();
@@ -19,6 +22,10 @@ private slots:
     void testClearAllData();
     void testPurgeOldReadArticles();
     void testWelcomeArticle();
+    void testPendingActionsAndAbaRevisions();
+    void testSaveArticlesGuardsAndSkipNewRead();
+    void testOrphanSafePruning();
+    void testReconciliationAndUnreadCounts();
 };
 
 void DatabaseManagerTest::initTestCase()
@@ -34,10 +41,89 @@ void DatabaseManagerTest::testInit()
 {
     QVERIFY(DatabaseManager::instance().getAllFeeds().isEmpty());
 
+    QSqlDatabase db = QSqlDatabase::database(QStringLiteral("kiriflux_main"));
+    QVERIFY(db.connectOptions().contains(QStringLiteral("QSQLITE_BUSY_TIMEOUT=5000")));
+
+    QSqlQuery query(db);
+    QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 3);
+
+    QVERIFY(query.exec(QStringLiteral(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sync_state', 'pending_actions')")));
+    int tableCount = 0;
+    while (query.next()) {
+        ++tableCount;
+    }
+    QCOMPARE(tableCount, 2);
+}
+
+void DatabaseManagerTest::testV2ToV3Migration()
+{
+    const QString v2Path = QDir::tempPath() + QStringLiteral("/kiriflux_v2_migration_test.db");
+    QFile::remove(v2Path);
+
+    // Seed a standalone Schema v2 database on disk
+    {
+        QSqlDatabase v2Db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("seed_v2"));
+        v2Db.setDatabaseName(v2Path);
+        QVERIFY(v2Db.open());
+        QSqlQuery q(v2Db);
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE feeds (id INTEGER PRIMARY KEY, title TEXT, site_url TEXT, feed_url TEXT, "
+            "category_id INTEGER, icon_id INTEGER DEFAULT 0, icon_data TEXT DEFAULT '')")));
+        QVERIFY(q.exec(QStringLiteral("CREATE TABLE categories (id INTEGER PRIMARY KEY, title TEXT)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE articles (id INTEGER PRIMARY KEY, feed_id INTEGER, title TEXT, author TEXT, "
+            "content TEXT, url TEXT, published_at TEXT, status TEXT, starred BOOLEAN)")));
+        QVERIFY(q.exec(QStringLiteral("INSERT INTO categories (id, title) VALUES (1, 'LegacyCat')")));
+        QVERIFY(q.exec(QStringLiteral("INSERT INTO feeds (id, title, category_id) VALUES (10, 'LegacyFeed', 1)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO articles (id, feed_id, title, status, starred, published_at) "
+            "VALUES (500, 10, 'LegacyArticle', '0', 1, '2026-04-01T10:00:00Z')")));
+        QVERIFY(q.exec(QStringLiteral("PRAGMA user_version = 2")));
+        v2Db.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("seed_v2"));
+
+    QVERIFY(DatabaseManager::instance().initWithPath(v2Path));
+
     QSqlQuery query(QSqlDatabase::database(QStringLiteral("kiriflux_main")));
     QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
     QVERIFY(query.next());
-    QCOMPARE(query.value(0).toInt(), 2);
+    QCOMPARE(query.value(0).toInt(), 3);
+
+    // Existing data preserved
+    QCOMPARE(DatabaseManager::instance().getCategoryTitle(1), QStringLiteral("LegacyCat"));
+    QCOMPARE(DatabaseManager::instance().getFeedTitle(10), QStringLiteral("LegacyFeed"));
+    auto art = DatabaseManager::instance().getArticleById(500);
+    QVERIFY(art.has_value());
+    QCOMPARE(art->title, QStringLiteral("LegacyArticle"));
+    QCOMPARE(art->status, ArticleStatus::Unread);
+    QVERIFY(art->starred);
+
+    // New tables usable immediately
+    DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QStringLiteral("12345"));
+    QCOMPARE(DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")), QStringLiteral("12345"));
+
+    // Restore main test DB path
+    const QString mainPath = QDir::tempPath() + QStringLiteral("/kiriflux_test.db");
+    QFile::remove(v2Path);
+    QVERIFY(DatabaseManager::instance().initWithPath(mainPath));
+    DatabaseManager::instance().clearAllData();
+}
+
+void DatabaseManagerTest::testSyncState()
+{
+    DatabaseManager::instance().clearAllData();
+    QCOMPARE(DatabaseManager::instance().getSyncState(QStringLiteral("missing"), QStringLiteral("fallback")),
+             QStringLiteral("fallback"));
+
+    DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QStringLiteral("1700000000"));
+    QCOMPARE(DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")), QStringLiteral("1700000000"));
+
+    DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QStringLiteral("1700000500"));
+    QCOMPARE(DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")), QStringLiteral("1700000500"));
 }
 
 void DatabaseManagerTest::testCategories()
@@ -164,41 +250,56 @@ void DatabaseManagerTest::testCategoryTitles()
 
 void DatabaseManagerTest::testClearAllData()
 {
+    DatabaseManager::instance().setSyncState(QStringLiteral("account_url"), QStringLiteral("https://rss.example.com"));
+    DatabaseManager::instance().markAsRead(1001, true);
+    QVERIFY(!DatabaseManager::instance().getPendingActions().isEmpty());
+
     DatabaseManager::instance().clearAllData();
     QVERIFY(DatabaseManager::instance().getArticles(-1, -1, ArticleStatus::All).isEmpty());
     QVERIFY(DatabaseManager::instance().getAllFeeds().isEmpty());
     QVERIFY(DatabaseManager::instance().getAllCategories().isEmpty());
+    QVERIFY(DatabaseManager::instance().getPendingActions().isEmpty());
+    QCOMPARE(DatabaseManager::instance().getSyncState(QStringLiteral("account_url"), QStringLiteral("empty")),
+             QStringLiteral("empty"));
 }
 
 void DatabaseManagerTest::testPurgeOldReadArticles()
 {
     DatabaseManager::instance().clearAllData();
     
-    Article oldRead, oldStarred, newRead, unread;
-    oldRead.id = 1; oldRead.title = "Old Read"; oldRead.status = ArticleStatus::Read; oldRead.starred = false;
+    Article oldRead, oldReadPending, oldStarred, newRead, unread;
+    oldRead.id = 1; oldRead.feedId = 1; oldRead.title = "Old Read"; oldRead.status = ArticleStatus::Read; oldRead.starred = false;
     oldRead.publishedAt = QDateTime::currentDateTimeUtc().addDays(-10);
+
+    oldReadPending.id = 5; oldReadPending.feedId = 1; oldReadPending.title = "Old Read Pending";
+    oldReadPending.status = ArticleStatus::Read; oldReadPending.starred = false;
+    oldReadPending.publishedAt = QDateTime::currentDateTimeUtc().addDays(-10);
     
-    oldStarred.id = 2; oldStarred.title = "Old Starred"; oldStarred.status = ArticleStatus::Read; oldStarred.starred = true;
+    oldStarred.id = 2; oldStarred.feedId = 1; oldStarred.title = "Old Starred"; oldStarred.status = ArticleStatus::Read; oldStarred.starred = true;
     oldStarred.publishedAt = QDateTime::currentDateTimeUtc().addDays(-10);
     
-    newRead.id = 3; newRead.title = "New Read"; newRead.status = ArticleStatus::Read; newRead.starred = false;
+    newRead.id = 3; newRead.feedId = 1; newRead.title = "New Read"; newRead.status = ArticleStatus::Read; newRead.starred = false;
     newRead.publishedAt = QDateTime::currentDateTimeUtc().addDays(-1);
     
-    unread.id = 4; unread.title = "Unread"; unread.status = ArticleStatus::Unread; unread.starred = false;
+    unread.id = 4; unread.feedId = 1; unread.title = "Unread"; unread.status = ArticleStatus::Unread; unread.starred = false;
     unread.publishedAt = QDateTime::currentDateTimeUtc().addDays(-10);
     
-    DatabaseManager::instance().saveArticles({oldRead, oldStarred, newRead, unread});
+    DatabaseManager::instance().saveArticles({oldRead, oldReadPending, oldStarred, newRead, unread});
+    DatabaseManager::instance().markAsRead(5, true);
     
     DatabaseManager::instance().purgeOldReadArticles(7);
     
     auto remaining = DatabaseManager::instance().getArticles(-1, -1, ArticleStatus::All, false);
-    QCOMPARE(remaining.size(), 3);
+    QCOMPARE(remaining.size(), 4);
     
     bool oldReadFound = false;
+    bool oldReadPendingFound = false;
     for (const auto& a : remaining) {
         if (a.id == 1) oldReadFound = true;
+        if (a.id == 5) oldReadPendingFound = true;
     }
     QVERIFY(!oldReadFound);
+    QVERIFY(oldReadPendingFound);
 }
 
 void DatabaseManagerTest::testWelcomeArticle()
@@ -208,8 +309,303 @@ void DatabaseManagerTest::testWelcomeArticle()
     QVERIFY(DatabaseManager::instance().initWithPath(dbPath));
     
     auto articles = DatabaseManager::instance().getArticles(-1, -1, ArticleStatus::Unread);
-    QVERIFY(!articles.isEmpty());
+    QCOMPARE(articles.size(), 1);
+    QCOMPARE(articles.first().id, qint64(-1));
+    QCOMPARE(articles.first().feedId, qint64(-1));
     QCOMPARE(articles.first().title, QStringLiteral("Welcome to Kiriflux!"));
+
+    // Saving a real server article (including id=1!) removes the synthetic welcome row without collision
+    Article realEntry1;
+    realEntry1.id = 1;
+    realEntry1.feedId = 101;
+    realEntry1.title = QStringLiteral("Real Miniflux Entry #1");
+    realEntry1.status = ArticleStatus::Unread;
+    realEntry1.publishedAt = QDateTime::currentDateTimeUtc();
+    QVERIFY(DatabaseManager::instance().saveArticles({realEntry1}));
+
+    QVERIFY(!DatabaseManager::instance().getArticleById(-1).has_value());
+    auto entry1 = DatabaseManager::instance().getArticleById(1);
+    QVERIFY(entry1.has_value());
+    QCOMPARE(entry1->title, QStringLiteral("Real Miniflux Entry #1"));
+}
+
+void DatabaseManagerTest::testPendingActionsAndAbaRevisions()
+{
+    DatabaseManager::instance().clearAllData();
+
+    Article a1;
+    a1.id = 1001;
+    a1.feedId = 101;
+    a1.title = QStringLiteral("Entry 1001");
+    a1.status = ArticleStatus::Unread;
+    a1.publishedAt = QDateTime::currentDateTimeUtc();
+
+    Article a2;
+    a2.id = 1002;
+    a2.feedId = 202;
+    a2.title = QStringLiteral("Entry 1002");
+    a2.status = ArticleStatus::Unread;
+    a2.publishedAt = QDateTime::currentDateTimeUtc();
+
+    Article synthetic;
+    synthetic.id = -1;
+    synthetic.feedId = -1;
+    synthetic.title = QStringLiteral("Welcome");
+    synthetic.status = ArticleStatus::Unread;
+
+    DatabaseManager::instance().saveArticles({synthetic});
+    DatabaseManager::instance().markAsRead(-1, true);
+    DatabaseManager::instance().toggleStar(-1, true);
+    QVERIFY(DatabaseManager::instance().getPendingActions().isEmpty());
+
+    DatabaseManager::instance().saveArticles({a1, a2});
+
+    // ABA: mark read -> mark unread coalesces into 1 row with revision=2
+    QSignalSpy unreadSpy(&DatabaseManager::instance(), &DatabaseManager::unreadCountsChanged);
+    DatabaseManager::instance().markAsRead(1001, true);
+    DatabaseManager::instance().markAsRead(1001, false);
+    QCOMPARE(unreadSpy.count(), 2);
+
+    // Silent mutation with enqueuePending=false, emitSignal=false
+    DatabaseManager::instance().markArticlesAsRead({1002}, true, false, false);
+    QCOMPARE(unreadSpy.count(), 2);
+
+    // Orthogonal starred field creates a separate row without touching status
+    DatabaseManager::instance().toggleStar(1001, true);
+
+    auto actions = DatabaseManager::instance().getPendingActions();
+    QCOMPARE(actions.size(), 2);
+
+    PendingAction statusAct, starAct;
+    for (const auto& act : actions) {
+        if (act.field == QLatin1String("status")) statusAct = act;
+        if (act.field == QLatin1String("starred")) starAct = act;
+    }
+    QCOMPARE(statusAct.entryId, qint64(1001));
+    QCOMPARE(statusAct.desiredValue, QStringLiteral("unread"));
+    QCOMPARE(statusAct.revision, qint64(2));
+
+    QCOMPARE(starAct.entryId, qint64(1001));
+    QCOMPARE(starAct.desiredValue, QStringLiteral("1"));
+    QCOMPARE(starAct.revision, qint64(1));
+
+    // Feed-level pending helpers
+    QVERIFY(DatabaseManager::instance().hasPendingActionsForFeed(101));
+    QVERIFY(!DatabaseManager::instance().hasPendingActionsForFeed(202));
+    QCOMPARE(DatabaseManager::instance().getFeedIdsWithPendingActions(), QSet<qint64>{101});
+
+    // Stale revision 1 must NOT delete revision 2
+    DatabaseManager::instance().deletePendingAction(1001, QStringLiteral("status"), 1);
+    QCOMPARE(DatabaseManager::instance().getPendingActions().size(), 2);
+
+    // Exact revision 2 deletes status row
+    DatabaseManager::instance().deletePendingAction(1001, QStringLiteral("status"), 2);
+    QCOMPARE(DatabaseManager::instance().getPendingActions().size(), 1);
+
+    // Batch delete checks exact revision
+    DatabaseManager::instance().deletePendingActions({{1001, QStringLiteral("starred"), QStringLiteral("1"), 99}});
+    QCOMPARE(DatabaseManager::instance().getPendingActions().size(), 1);
+    DatabaseManager::instance().deletePendingActions({{1001, QStringLiteral("starred"), QStringLiteral("1"), 1}});
+    QVERIFY(DatabaseManager::instance().getPendingActions().isEmpty());
+
+    DatabaseManager::instance().markAsRead(1001, true);
+    QCOMPARE(DatabaseManager::instance().getPendingActions().size(), 1);
+    DatabaseManager::instance().clearPendingActions();
+    QVERIFY(DatabaseManager::instance().getPendingActions().isEmpty());
+}
+
+void DatabaseManagerTest::testSaveArticlesGuardsAndSkipNewRead()
+{
+    DatabaseManager::instance().clearAllData();
+
+    Article a1;
+    a1.id = 1001;
+    a1.feedId = 101;
+    a1.title = QStringLiteral("Original Title");
+    a1.author = QStringLiteral("Author");
+    a1.content = QStringLiteral("Body");
+    a1.url = QStringLiteral("https://example.com/1001");
+    a1.publishedAt = QDateTime::fromString(QStringLiteral("2026-04-07T12:00:00Z"), Qt::ISODate);
+    a1.status = ArticleStatus::Unread;
+    a1.starred = false;
+
+    QVERIFY(DatabaseManager::instance().saveArticles({a1}));
+    // No-op re-save must return false
+    QVERIFY(!DatabaseManager::instance().saveArticles({a1}));
+
+    // Local pending status='read' blocks server from reverting status to Unread,
+    // while still allowing title and starred updates
+    DatabaseManager::instance().markAsRead(1001, true);
+    Article serverUpdate = a1;
+    serverUpdate.title = QStringLiteral("Updated Title");
+    serverUpdate.status = ArticleStatus::Unread;
+    serverUpdate.starred = true;
+
+    QVERIFY(DatabaseManager::instance().saveArticles({serverUpdate}));
+    auto loaded = DatabaseManager::instance().getArticleById(1001);
+    QVERIFY(loaded.has_value());
+    QCOMPARE(loaded->title, QStringLiteral("Updated Title"));
+    QCOMPARE(loaded->status, ArticleStatus::Read);
+    QVERIFY(loaded->starred);
+
+    // Second identical save with pending guard must be a no-op (returns false)
+    QVERIFY(!DatabaseManager::instance().saveArticles({serverUpdate}));
+
+    // Pending starred='0' blocks server from reverting starred to true
+    DatabaseManager::instance().toggleStar(1001, false);
+    QVERIFY(!DatabaseManager::instance().saveArticles({serverUpdate}));
+    loaded = DatabaseManager::instance().getArticleById(1001);
+    QVERIFY(!loaded->starred);
+
+    DatabaseManager::instance().clearPendingActions();
+    DatabaseManager::instance().markAsRead(1001, false, /*enqueuePending=*/false);
+    DatabaseManager::instance().toggleStar(1001, true, /*enqueuePending=*/false);
+
+    // skipNewRead=true:
+    // 1. Existing row updated to Read (and unstarred)
+    Article existingRead = serverUpdate;
+    existingRead.status = ArticleStatus::Read;
+    existingRead.starred = false;
+    QVERIFY(DatabaseManager::instance().saveArticles({existingRead}, /*skipNewRead=*/true));
+    loaded = DatabaseManager::instance().getArticleById(1001);
+    QCOMPARE(loaded->status, ArticleStatus::Read);
+    QVERIFY(!loaded->starred);
+
+    // 2. Unseen non-starred Read or Removed article must NOT be inserted
+    Article unseenRead = a1;
+    unseenRead.id = 2001;
+    unseenRead.status = ArticleStatus::Read;
+    unseenRead.starred = false;
+
+    Article unseenRemoved = a1;
+    unseenRemoved.id = 2002;
+    unseenRemoved.status = ArticleStatus::Removed;
+    unseenRemoved.starred = false;
+
+    QVERIFY(!DatabaseManager::instance().saveArticles({unseenRead, unseenRemoved}, /*skipNewRead=*/true));
+    QVERIFY(!DatabaseManager::instance().getArticleById(2001).has_value());
+    QVERIFY(!DatabaseManager::instance().getArticleById(2002).has_value());
+
+    // 3. Unseen Unread or Starred Read article MUST be inserted
+    Article unseenUnread = a1;
+    unseenUnread.id = 2003;
+    unseenUnread.status = ArticleStatus::Unread;
+    unseenUnread.starred = false;
+
+    Article unseenStarredRead = a1;
+    unseenStarredRead.id = 2004;
+    unseenStarredRead.status = ArticleStatus::Read;
+    unseenStarredRead.starred = true;
+
+    QVERIFY(DatabaseManager::instance().saveArticles({unseenUnread, unseenStarredRead}, /*skipNewRead=*/true));
+    QVERIFY(DatabaseManager::instance().getArticleById(2003).has_value());
+    QVERIFY(DatabaseManager::instance().getArticleById(2004).has_value());
+}
+
+void DatabaseManagerTest::testOrphanSafePruning()
+{
+    DatabaseManager::instance().clearAllData();
+
+    Category c1{1, QStringLiteral("Cat 1"), 0};
+    Category c2{2, QStringLiteral("Cat 2"), 0};
+    DatabaseManager::instance().saveCategories({c1, c2});
+    DatabaseManager::instance().saveCategories({c1}, /*pruneMissing=*/true);
+    auto cats = DatabaseManager::instance().getAllCategories();
+    QCOMPARE(cats.size(), 1);
+    QCOMPARE(cats.first().id, qint64(1));
+
+    // Empty category prune must not fail
+    DatabaseManager::instance().saveCategories({}, /*pruneMissing=*/true);
+    QVERIFY(DatabaseManager::instance().getAllCategories().isEmpty());
+
+    Feed f1{101, QStringLiteral("Feed 1"), {}, {}, 1, 0, 0, false};
+    Feed f2{102, QStringLiteral("Feed 2"), {}, {}, 1, 0, 0, false};
+    DatabaseManager::instance().saveFeeds({f1, f2});
+
+    Article a1; a1.id = 1; a1.feedId = 101; a1.title = QStringLiteral("A1");
+    Article a2; a2.id = 2; a2.feedId = 102; a2.title = QStringLiteral("A2");
+    DatabaseManager::instance().saveArticles({a1, a2});
+    DatabaseManager::instance().markAsRead(1, true);
+    DatabaseManager::instance().markAsRead(2, true);
+
+    // Prune f2 -> deletes f2, article 2, and pending action for article 2
+    DatabaseManager::instance().saveFeeds({f1}, /*pruneMissing=*/true);
+    QCOMPARE(DatabaseManager::instance().getAllFeeds().size(), 1);
+    QVERIFY(DatabaseManager::instance().getArticleById(1).has_value());
+    QVERIFY(!DatabaseManager::instance().getArticleById(2).has_value());
+    const auto remainingActions = DatabaseManager::instance().getPendingActions();
+    QCOMPARE(remainingActions.size(), 1);
+    QCOMPARE(remainingActions.first().entryId, qint64(1));
+
+    // Large prune (> SQLITE_MAX_VARIABLE_NUMBER = 999)
+    QList<Feed> manyFeeds;
+    manyFeeds.reserve(1200);
+    for (int i = 1; i <= 1200; ++i) {
+        manyFeeds.append({1000 + i, QStringLiteral("Feed %1").arg(i), {}, {}, 1, 0, 0, false});
+    }
+    DatabaseManager::instance().saveFeeds(manyFeeds);
+    QCOMPARE(DatabaseManager::instance().getAllFeeds().size(), 1201);
+
+    DatabaseManager::instance().saveFeeds({f1}, /*pruneMissing=*/true);
+    QCOMPARE(DatabaseManager::instance().getAllFeeds().size(), 1);
+
+    // Empty feed prune must succeed without NOT IN () SQL error
+    DatabaseManager::instance().saveFeeds({}, /*pruneMissing=*/true);
+    QVERIFY(DatabaseManager::instance().getAllFeeds().isEmpty());
+    QVERIFY(DatabaseManager::instance().getArticles(-1, -1, ArticleStatus::All).isEmpty());
+    QVERIFY(DatabaseManager::instance().getPendingActions().isEmpty());
+}
+
+void DatabaseManagerTest::testReconciliationAndUnreadCounts()
+{
+    DatabaseManager::instance().clearAllData();
+
+    Feed f1{101, QStringLiteral("F1"), {}, {}, 1, 0, 0, false};
+    Feed f2{102, QStringLiteral("F2"), {}, {}, 1, 0, 0, false};
+    DatabaseManager::instance().saveFeeds({f1, f2});
+
+    Article a1; a1.id = 1; a1.feedId = 101; a1.status = ArticleStatus::Unread; a1.starred = true;
+    Article a2; a2.id = 2; a2.feedId = 101; a2.status = ArticleStatus::Unread; a2.starred = true;
+    Article a3; a3.id = 3; a3.feedId = 102; a3.status = ArticleStatus::Unread; a3.starred = false;
+    Article a4; a4.id = 4; a4.feedId = 102; a4.status = ArticleStatus::Unread; a4.starred = true;
+    Article a5; a5.id = 5; a5.feedId = 102; a5.status = ArticleStatus::Read; a5.starred = false;
+    DatabaseManager::instance().saveArticles({a1, a2, a3, a4, a5});
+
+    // Pending actions protect a2 (status='unread') and a4 (starred='1')
+    DatabaseManager::instance().markAsRead(2, false);
+    DatabaseManager::instance().toggleStar(4, true);
+
+    const QHash<qint64, int> counts = DatabaseManager::instance().getUnreadCountsByFeed();
+    QCOMPARE(counts.value(101), 2);
+    QCOMPARE(counts.value(102), 2);
+
+    // Reconcile unread IDs for feed 101 with empty serverUnreadIds:
+    // a1 becomes Read, a2 stays Unread (pending 'status'), no unreadCountsChanged signal emitted
+    QSignalSpy unreadSpy(&DatabaseManager::instance(), &DatabaseManager::unreadCountsChanged);
+    QVERIFY(DatabaseManager::instance().reconcileUnreadIds({}, 101));
+    QCOMPARE(unreadSpy.count(), 0);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Unread);
+
+    // Second identical reconcile is a no-op
+    QVERIFY(!DatabaseManager::instance().reconcileUnreadIds({}, 101));
+
+    // Global reconcile keeping only {3, 4}: a2 still protected, nothing else to mark read
+    QVERIFY(!DatabaseManager::instance().reconcileUnreadIds({2, 3, 4}));
+    QVERIFY(DatabaseManager::instance().reconcileUnreadIds({})); // marks a3 and a4 read
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+
+    // Reconcile starred IDs keeping only {1}: a2 unstarred, a4 protected by pending 'starred'
+    QVERIFY(DatabaseManager::instance().reconcileStarredIds({1}));
+    QVERIFY(DatabaseManager::instance().getArticleById(1)->starred);
+    QVERIFY(!DatabaseManager::instance().getArticleById(2)->starred);
+    QVERIFY(DatabaseManager::instance().getArticleById(4)->starred);
+
+    // No-op starred reconcile returns false
+    QVERIFY(!DatabaseManager::instance().reconcileStarredIds({1}));
 }
 
 QTEST_GUILESS_MAIN(DatabaseManagerTest)
