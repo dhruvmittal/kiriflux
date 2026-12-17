@@ -1,18 +1,81 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MinifluxClient.h"
 #include "KirifluxLogging.h"
-#include <QNetworkReply>
-#include <QJsonDocument>
+#include <QDateTime>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
-#include <QSet>
+#include <QJsonParseError>
+#include <QLocale>
+#include <QTimeZone>
+#include <QTimer>
+#include <algorithm>
+
+namespace {
+
+constexpr int kDefaultTimeoutMs = 45000;
+constexpr int kIconTimeoutMs = 30000;
+
+qint64 parseHttpDateEpoch(const QByteArray& rawDateHeader)
+{
+    const QString dateStr = QString::fromLatin1(rawDateHeader).trimmed();
+    if (dateStr.isEmpty()) {
+        return 0;
+    }
+
+    const QDateTime gmtDt = QLocale::c().toDateTime(dateStr, QStringLiteral("ddd, dd MMM yyyy HH:mm:ss 'GMT'"));
+    if (gmtDt.isValid()) {
+        return QDateTime(gmtDt.date(), gmtDt.time(), QTimeZone::utc()).toSecsSinceEpoch();
+    }
+
+    const QDateTime rfcDt = QDateTime::fromString(dateStr, Qt::RFC2822Date);
+    if (rfcDt.isValid()) {
+        return rfcDt.toSecsSinceEpoch();
+    }
+
+    return 0;
+}
+
+ApiError makeUnexpectedJsonError(int httpStatus, const QString& message)
+{
+    ApiError err;
+    err.httpStatus = httpStatus;
+    err.message = message;
+    return err;
+}
+
+Article parseArticle(const QJsonObject& obj)
+{
+    Article a{};
+    a.id = obj.value(QLatin1String("id")).toInteger();
+    a.feedId = obj.value(QLatin1String("feed_id")).toInteger();
+    a.title = obj.value(QLatin1String("title")).toString();
+    a.author = obj.value(QLatin1String("author")).toString();
+    a.content = obj.value(QLatin1String("content")).toString();
+    a.url = obj.value(QLatin1String("url")).toString();
+    a.publishedAt = QDateTime::fromString(obj.value(QLatin1String("published_at")).toString(), Qt::ISODate);
+
+    const QString statusStr = obj.value(QLatin1String("status")).toString();
+    if (statusStr == QLatin1String("read")) {
+        a.status = ArticleStatus::Read;
+    } else if (statusStr == QLatin1String("removed")) {
+        a.status = ArticleStatus::Removed;
+    } else {
+        a.status = ArticleStatus::Unread;
+    }
+
+    a.starred = obj.value(QLatin1String("starred")).toBool();
+    return a;
+}
+
+} // namespace
 
 MinifluxClient::MinifluxClient(QObject *parent)
     : QObject(parent)
 {
 }
 
-std::optional<QNetworkRequest> MinifluxClient::makeRequest(const QString& url, const QString& endpoint, const QString& apiKey, int timeoutMs, bool emitError)
+std::optional<QNetworkRequest> MinifluxClient::makeRequest(const QString& url, const QString& endpoint, const QString& apiKey, int timeoutMs)
 {
     QString base = url.trimmed();
     while (base.endsWith(QLatin1Char('/'))) {
@@ -22,9 +85,6 @@ std::optional<QNetworkRequest> MinifluxClient::makeRequest(const QString& url, c
     const QUrl qurl(base + endpoint);
     const bool validScheme = (qurl.scheme() == QLatin1String("http") || qurl.scheme() == QLatin1String("https"));
     if (!qurl.isValid() || !validScheme || qurl.host().isEmpty()) {
-        if (emitError) {
-            emit errorOccurred(tr("Invalid API URL."));
-        }
         return std::nullopt;
     }
 
@@ -44,222 +104,344 @@ std::optional<QNetworkRequest> MinifluxClient::makeRequest(const QString& url, c
     return request;
 }
 
-void MinifluxClient::fetchFeeds(const QString& url, const QString& apiKey)
+QPointer<QNetworkReply> MinifluxClient::getJson(const QString& url, const QString& endpoint, const QString& apiKey, int timeoutMs, QObject* ctx, JsonCallback cb)
 {
-    auto request = makeRequest(url, QStringLiteral("/v1/feeds"), apiKey);
-    if (!request) return;
-
-    QNetworkReply *reply = NetworkManager::instance().nam()->get(*request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError) {
-            emit errorOccurred(reply->errorString());
-            return;
-        }
-
-        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-        const QJsonArray array = doc.array();
-        QList<Feed> feeds;
-        for (const auto& value : array) {
-            const QJsonObject obj = value.toObject();
-            feeds.append({
-                obj["id"].toVariant().toLongLong(),
-                obj["title"].toString(),
-                obj["site_url"].toString(),
-                obj["feed_url"].toString(),
-                obj["category"].toObject()["id"].toVariant().toLongLong(),
-                0,
-                obj["icon"].toObject()["icon_id"].toVariant().toLongLong(),
-                false
-            });
-        }
-        emit feedsFetched(feeds);
-    });
+    return sendJsonRequest(false, url, endpoint, apiKey, {}, timeoutMs, ctx, std::move(cb));
 }
 
-void MinifluxClient::fetchCategories(const QString& url, const QString& apiKey)
+QPointer<QNetworkReply> MinifluxClient::putJson(const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb)
 {
-    auto request = makeRequest(url, QStringLiteral("/v1/categories"), apiKey);
-    if (!request) return;
-
-    QNetworkReply *reply = NetworkManager::instance().nam()->get(*request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError) {
-            emit errorOccurred(reply->errorString());
-            return;
-        }
-
-        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-        const QJsonArray array = doc.array();
-        QList<Category> categories;
-        for (const auto& value : array) {
-            const QJsonObject obj = value.toObject();
-            categories.append({
-                obj["id"].toVariant().toLongLong(),
-                obj["title"].toString(),
-                0
-            });
-        }
-        emit categoriesFetched(categories);
-    });
+    return sendJsonRequest(true, url, endpoint, apiKey, body, timeoutMs, ctx, std::move(cb));
 }
 
-void MinifluxClient::fetchArticles(const QString& url, const QString& apiKey)
+QPointer<QNetworkReply> MinifluxClient::sendJsonRequest(bool isPut, const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb)
 {
-    // Validate base URL once before starting parallel requests so SyncEngine never hangs
-    if (!makeRequest(url, QStringLiteral("/v1/entries"), apiKey)) {
-        return;
-    }
-
-    // SYNC-3: Parallel fetching maximizes throughput on stable connections.
-    const QStringList endpoints = {
-        QStringLiteral("/v1/entries?status=unread&order=published_at&direction=desc&limit=1000"),
-        QStringLiteral("/v1/entries?starred=1&order=published_at&direction=desc&limit=1000")
-    };
-
-    QSharedPointer<int> pendingRequests(new int(endpoints.size()));
-    QSharedPointer<QList<Article>> allArticles(new QList<Article>());
-    QSharedPointer<bool> hasError(new bool(false));
-
-    for (const auto& endpoint : endpoints) {
-        auto request = makeRequest(url, endpoint, apiKey);
-        if (!request) {
-            *hasError = true;
-            (*pendingRequests)--;
-            continue;
-        }
-
-        QNetworkReply *reply = NetworkManager::instance().nam()->get(*request);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, pendingRequests, allArticles, hasError]() {
-            reply->deleteLater();
-            (*pendingRequests)--;
-            
-            if (reply->error() != QNetworkReply::NoError) {
-                if (!*hasError) {
-                    *hasError = true;
-                    const QByteArray errorBody = reply->readAll();
-                    if (!errorBody.isEmpty()) {
-                        qCWarning(KIRIFLUX_SYNC) << "Article fetch error:" << reply->errorString() << "Body:" << errorBody;
-                    } else {
-                        qCWarning(KIRIFLUX_SYNC) << "Article fetch error:" << reply->errorString();
-                    }
-                    emit errorOccurred(reply->errorString());
-                }
-            } else {
-                const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-                const QJsonObject root = doc.object();
-                const QJsonArray array = root["entries"].toArray();
-                for (const auto& value : array) {
-                    const QJsonObject obj = value.toObject();
-                    Article a;
-                    a.id = obj["id"].toVariant().toLongLong();
-                    a.feedId = obj["feed_id"].toVariant().toLongLong();
-                    a.title = obj["title"].toString();
-                    a.author = obj["author"].toString();
-                    a.content = obj["content"].toString();
-                    a.url = obj["url"].toString();
-                    a.publishedAt = QDateTime::fromString(obj["published_at"].toString(), Qt::ISODate);
-                    a.status = (obj["status"].toString() == QLatin1String("read")) ? ArticleStatus::Read : ArticleStatus::Unread;
-                    a.starred = obj["starred"].toBool();
-                    allArticles->append(a);
-                }
-            }
-            
-            if (*pendingRequests == 0) {
-                if (*hasError) {
-                    return;
-                }
-                QList<Article> deduped;
-                QSet<qint64> seen;
-                for (const auto& a : *allArticles) {
-                    if (!seen.contains(a.id)) {
-                        deduped.append(a);
-                        seen.insert(a.id);
-                    }
-                }
-                emit articlesFetched(deduped);
+    QObject* target = ctx ? ctx : this;
+    auto request = makeRequest(url, endpoint, apiKey, timeoutMs);
+    if (!request) {
+        ApiError err;
+        err.isTerminal = true;
+        err.message = tr("Invalid API URL.");
+        QTimer::singleShot(0, target, [cb = std::move(cb), err]() {
+            if (cb) {
+                cb(QJsonDocument{}, 0, 0, err);
             }
         });
+        return {};
     }
-}
 
-void MinifluxClient::fetchArticleContent(const QString& url, const QString& apiKey, qint64 entryId)
-{
-    auto request = makeRequest(url, QStringLiteral("/v1/entries/%1/fetch-content?update_content=true").arg(entryId), apiKey);
-    if (!request) return;
+    QNetworkReply* reply = nullptr;
+    if (isPut) {
+        request->setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        reply = NetworkManager::instance().nam()->put(*request, body);
+    } else {
+        reply = NetworkManager::instance().nam()->get(*request);
+    }
 
-    QNetworkReply *reply = NetworkManager::instance().nam()->get(*request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, entryId]() {
-        reply->deleteLater();
-        if (reply->error() == QNetworkReply::NoError) {
-            const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-            emit contentFetched(entryId, doc.object()["content"].toString());
-        } else {
-            emit errorOccurred(reply->errorString());
+    // Always clean up reply even if ctx is destroyed while request is in flight.
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+
+    connect(reply, &QNetworkReply::finished, target, [reply, endpoint, cb = std::move(cb)]() {
+        const QVariant statusAttr = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
+        const int httpStatus = statusAttr.isValid() ? statusAttr.toInt() : 0;
+        const qint64 serverEpoch = parseHttpDateEpoch(reply->rawHeader("Date"));
+
+        if (reply->error() != QNetworkReply::NoError) {
+            const QByteArray errorBody = reply->readAll();
+            if (!errorBody.isEmpty()) {
+                qCWarning(KIRIFLUX_SYNC) << "Miniflux API error on" << endpoint
+                                         << "HTTP" << httpStatus << ":" << reply->errorString()
+                                         << "Body:" << errorBody.left(512);
+            } else {
+                qCWarning(KIRIFLUX_SYNC) << "Miniflux API error on" << endpoint
+                                         << "HTTP" << httpStatus << ":" << reply->errorString();
+            }
+
+            ApiError err;
+            err.httpStatus = httpStatus;
+            err.isNetworkError = (httpStatus == 0);
+            err.isAuthError = (httpStatus == 401 || httpStatus == 403);
+            err.isTerminal = (httpStatus == 400 || httpStatus == 404 || httpStatus == 410);
+            err.message = reply->errorString();
+            if (cb) {
+                cb(QJsonDocument{}, httpStatus, serverEpoch, err);
+            }
+            return;
+        }
+
+        if (httpStatus == 204) {
+            if (cb) {
+                cb(QJsonDocument{}, httpStatus, serverEpoch, std::nullopt);
+            }
+            return;
+        }
+
+        const QByteArray rawBody = reply->readAll();
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(rawBody, &parseError);
+        if (parseError.error != QJsonParseError::NoError) {
+            qCWarning(KIRIFLUX_SYNC) << "Invalid JSON on" << endpoint
+                                     << "HTTP" << httpStatus << ":" << parseError.errorString();
+            ApiError err;
+            err.httpStatus = httpStatus;
+            err.message = tr("Invalid JSON response: %1").arg(parseError.errorString());
+            if (cb) {
+                cb(QJsonDocument{}, httpStatus, serverEpoch, err);
+            }
+            return;
+        }
+
+        if (cb) {
+            cb(doc, httpStatus, serverEpoch, std::nullopt);
         }
     });
+
+    return QPointer<QNetworkReply>(reply);
 }
 
-void MinifluxClient::updateArticlesStatus(const QString& url, const QString& apiKey, const QList<qint64>& entryIds, const QString& status)
+QPointer<QNetworkReply> MinifluxClient::fetchCategories(const QString& url, const QString& apiKey, QObject* ctx, CategoriesCallback cb)
 {
-    if (entryIds.isEmpty()) return;
-    auto request = makeRequest(url, QStringLiteral("/v1/entries"), apiKey);
-    if (!request) return;
-    request->setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    return getJson(url, QStringLiteral("/v1/categories"), apiKey, kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 serverEpoch, const std::optional<ApiError>& err) {
+            if (err) {
+                if (cb) cb({}, serverEpoch, err);
+                return;
+            }
+            if (!doc.isArray()) {
+                if (cb) cb({}, serverEpoch, makeUnexpectedJsonError(httpStatus, tr("Expected JSON array for categories.")));
+                return;
+            }
+
+            const QJsonArray array = doc.array();
+            QList<Category> categories;
+            categories.reserve(array.size());
+            for (const auto& value : array) {
+                if (!value.isObject()) {
+                    if (cb) cb({}, serverEpoch, makeUnexpectedJsonError(httpStatus, tr("Invalid category item in response.")));
+                    return;
+                }
+                const QJsonObject obj = value.toObject();
+                categories.append({
+                    obj.value(QLatin1String("id")).toInteger(),
+                    obj.value(QLatin1String("title")).toString(),
+                    0
+                });
+            }
+            if (cb) cb(categories, serverEpoch, std::nullopt);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::fetchFeeds(const QString& url, const QString& apiKey, QObject* ctx, FeedsCallback cb)
+{
+    return getJson(url, QStringLiteral("/v1/feeds"), apiKey, kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 serverEpoch, const std::optional<ApiError>& err) {
+            if (err) {
+                if (cb) cb({}, serverEpoch, err);
+                return;
+            }
+            if (!doc.isArray()) {
+                if (cb) cb({}, serverEpoch, makeUnexpectedJsonError(httpStatus, tr("Expected JSON array for feeds.")));
+                return;
+            }
+
+            const QJsonArray array = doc.array();
+            QList<Feed> feeds;
+            feeds.reserve(array.size());
+            for (const auto& value : array) {
+                if (!value.isObject()) {
+                    if (cb) cb({}, serverEpoch, makeUnexpectedJsonError(httpStatus, tr("Invalid feed item in response.")));
+                    return;
+                }
+                const QJsonObject obj = value.toObject();
+                feeds.append({
+                    obj.value(QLatin1String("id")).toInteger(),
+                    obj.value(QLatin1String("title")).toString(),
+                    obj.value(QLatin1String("site_url")).toString(),
+                    obj.value(QLatin1String("feed_url")).toString(),
+                    obj.value(QLatin1String("category")).toObject().value(QLatin1String("id")).toInteger(),
+                    0,
+                    obj.value(QLatin1String("icon")).toObject().value(QLatin1String("icon_id")).toInteger(),
+                    false
+                });
+            }
+            if (cb) cb(feeds, serverEpoch, std::nullopt);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::fetchFeedCounters(const QString& url, const QString& apiKey, QObject* ctx, CountersCallback cb)
+{
+    return getJson(url, QStringLiteral("/v1/feeds/counters"), apiKey, kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 serverEpoch, const std::optional<ApiError>& err) {
+            if (err) {
+                if (cb) cb({}, serverEpoch, err);
+                return;
+            }
+            if (!doc.isObject()) {
+                if (cb) cb({}, serverEpoch, makeUnexpectedJsonError(httpStatus, tr("Expected JSON object for feed counters.")));
+                return;
+            }
+
+            const QJsonObject root = doc.object();
+            const QJsonValue unreadsVal = root.value(QLatin1String("unreads"));
+            if (!unreadsVal.isUndefined() && !unreadsVal.isObject()) {
+                if (cb) cb({}, serverEpoch, makeUnexpectedJsonError(httpStatus, tr("Invalid unreads map in feed counters.")));
+                return;
+            }
+
+            const QJsonObject unreadsObj = unreadsVal.toObject();
+            QHash<qint64, int> unreads;
+            unreads.reserve(unreadsObj.size());
+            for (auto it = unreadsObj.constBegin(); it != unreadsObj.constEnd(); ++it) {
+                bool ok = false;
+                const qint64 feedId = it.key().toLongLong(&ok);
+                if (ok) {
+                    unreads.insert(feedId, it.value().toInt());
+                }
+            }
+            if (cb) cb(unreads, serverEpoch, std::nullopt);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::fetchEntry(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, EntryCallback cb)
+{
+    const QString endpoint = QStringLiteral("/v1/entries/%1").arg(entryId);
+    return getJson(url, endpoint, apiKey, kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
+            if (err) {
+                if (cb) cb(Article{}, err);
+                return;
+            }
+            if (!doc.isObject()) {
+                if (cb) cb(Article{}, makeUnexpectedJsonError(httpStatus, tr("Expected JSON object for entry.")));
+                return;
+            }
+
+            if (cb) cb(parseArticle(doc.object()), std::nullopt);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::fetchEntriesPage(const QString& url, const QString& apiKey, const QString& endpointPath, const QUrlQuery& query, QObject* ctx, EntriesPageCallback cb)
+{
+    QString endpoint = endpointPath.trimmed();
+    if (!endpoint.startsWith(QLatin1Char('/'))) {
+        endpoint.prepend(QLatin1Char('/'));
+    }
+    if (!query.isEmpty()) {
+        endpoint += (endpoint.contains(QLatin1Char('?')) ? QLatin1Char('&') : QLatin1Char('?'))
+            + query.toString(QUrl::FullyEncoded);
+    }
+
+    return getJson(url, endpoint, apiKey, kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 serverEpoch, const std::optional<ApiError>& err) {
+            if (err) {
+                if (cb) cb(EntriesPage{}, err);
+                return;
+            }
+            if (!doc.isObject()) {
+                if (cb) cb(EntriesPage{}, makeUnexpectedJsonError(httpStatus, tr("Expected JSON object for entries page.")));
+                return;
+            }
+
+            const QJsonObject root = doc.object();
+            const QJsonValue entriesVal = root.value(QLatin1String("entries"));
+            if (!root.contains(QLatin1String("entries")) || (!entriesVal.isArray() && !entriesVal.isNull())) {
+                if (cb) cb(EntriesPage{}, makeUnexpectedJsonError(httpStatus, tr("Missing or invalid entries array in response.")));
+                return;
+            }
+
+            EntriesPage page;
+            page.total = root.value(QLatin1String("total")).toInt();
+            page.serverEpoch = serverEpoch;
+
+            const QJsonArray array = entriesVal.toArray();
+            page.entries.reserve(array.size());
+            for (const auto& value : array) {
+                if (!value.isObject()) {
+                    if (cb) cb(EntriesPage{}, makeUnexpectedJsonError(httpStatus, tr("Invalid entry item in response.")));
+                    return;
+                }
+                const Article article = parseArticle(value.toObject());
+                page.maxEntryId = std::max(page.maxEntryId, article.id);
+                page.entries.append(article);
+            }
+
+            if (cb) cb(page, std::nullopt);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::updateArticlesStatus(const QString& url, const QString& apiKey, const QList<qint64>& entryIds, const QString& status, QObject* ctx, VoidCallback cb)
+{
+    if (entryIds.isEmpty()) {
+        QObject* target = ctx ? ctx : this;
+        QTimer::singleShot(0, target, [cb = std::move(cb)]() {
+            if (cb) {
+                cb(std::nullopt);
+            }
+        });
+        return {};
+    }
 
     QJsonObject json;
     QJsonArray entryIdsArray;
-    for (qint64 id : entryIds) entryIdsArray.append(qlonglong(id));
-    json["entry_ids"] = entryIdsArray;
-    json["status"] = status;
-
-    QNetworkReply *reply = NetworkManager::instance().nam()->put(*request, QJsonDocument(json).toJson());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, entryIds, status]() {
-        reply->deleteLater();
-        if (reply->error() == QNetworkReply::NoError) {
-            for (qint64 id : entryIds) emit articleStatusUpdated(id, status);
-        } else {
-            emit errorOccurred(reply->errorString());
-        }
-    });
-}
-
-void MinifluxClient::toggleArticleBookmark(const QString& url, const QString& apiKey, qint64 entryId)
-{
-    auto request = makeRequest(url, QStringLiteral("/v1/entries/%1/bookmark").arg(entryId), apiKey);
-    if (!request) return;
-    
-    QNetworkReply *reply = NetworkManager::instance().nam()->put(*request, QByteArray("{}"));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, entryId]() {
-        reply->deleteLater();
-        if (reply->error() == QNetworkReply::NoError) {
-            emit articleBookmarkToggled(entryId);
-        } else {
-            emit errorOccurred(reply->errorString());
-        }
-    });
-}
-
-void MinifluxClient::fetchFeedIcon(const QString& url, const QString& apiKey, qint64 feedId)
-{
-    auto request = makeRequest(url, QStringLiteral("/v1/feeds/%1/icon").arg(feedId), apiKey, 30000, false);
-    if (!request) {
-        emit feedIconFailed(feedId);
-        return;
+    for (qint64 id : entryIds) {
+        entryIdsArray.append(qlonglong(id));
     }
+    json.insert(QLatin1String("entry_ids"), entryIdsArray);
+    json.insert(QLatin1String("status"), status);
 
-    QNetworkReply *reply = NetworkManager::instance().nam()->get(*request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, feedId]() {
-        reply->deleteLater();
-        if (reply->error() == QNetworkReply::NoError) {
-            const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-            const QString data = doc.object()["data"].toString();
-            if (!data.isEmpty()) {
-                emit feedIconFetched(feedId, data);
+    return putJson(url, QStringLiteral("/v1/entries"), apiKey, QJsonDocument(json).toJson(QJsonDocument::Compact), kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& /*doc*/, int /*httpStatus*/, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
+            if (cb) cb(err);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::toggleArticleBookmark(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, VoidCallback cb)
+{
+    const QString endpoint = QStringLiteral("/v1/entries/%1/bookmark").arg(entryId);
+    return putJson(url, endpoint, apiKey, QByteArrayLiteral("{}"), kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& /*doc*/, int /*httpStatus*/, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
+            if (cb) cb(err);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::fetchArticleContent(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, StringCallback cb)
+{
+    const QString endpoint = QStringLiteral("/v1/entries/%1/fetch-content?update_content=true").arg(entryId);
+    return getJson(url, endpoint, apiKey, kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
+            if (err) {
+                if (cb) cb(QString{}, err);
                 return;
             }
-        }
-        emit feedIconFailed(feedId);
-    });
+            if (!doc.isObject()) {
+                if (cb) cb(QString{}, makeUnexpectedJsonError(httpStatus, tr("Expected JSON object for article content.")));
+                return;
+            }
+
+            if (cb) cb(doc.object().value(QLatin1String("content")).toString(), std::nullopt);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::fetchFeedIcon(const QString& url, const QString& apiKey, qint64 feedId, QObject* ctx, StringCallback cb)
+{
+    const QString endpoint = QStringLiteral("/v1/feeds/%1/icon").arg(feedId);
+    return getJson(url, endpoint, apiKey, kIconTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
+            if (err) {
+                if (cb) cb(QString{}, err);
+                return;
+            }
+            if (!doc.isObject()) {
+                if (cb) cb(QString{}, makeUnexpectedJsonError(httpStatus, tr("Expected JSON object for feed icon.")));
+                return;
+            }
+
+            const QString data = doc.object().value(QLatin1String("data")).toString();
+            if (data.isEmpty()) {
+                if (cb) cb(QString{}, makeUnexpectedJsonError(httpStatus, tr("Feed icon data is empty.")));
+                return;
+            }
+
+            if (cb) cb(data, std::nullopt);
+        });
 }
