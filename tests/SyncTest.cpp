@@ -20,6 +20,7 @@ private slots:
     void testFetchFullContent();
 
 private:
+    SyncEngine m_syncEngine;
     bool m_hasSecrets = false;
 };
 
@@ -52,10 +53,10 @@ void SyncTest::testRealConnection()
     Settings::self()->setApiUrl(apiUrl);
     Settings::self()->setApiKey(apiKey);
 
-    QSignalSpy spyStarted(&SyncEngine::instance(), &SyncEngine::syncStarted);
-    QSignalSpy spyFinished(&SyncEngine::instance(), &SyncEngine::syncFinished);
+    QSignalSpy spyStarted(&m_syncEngine, &SyncEngine::syncStarted);
+    QSignalSpy spyFinished(&m_syncEngine, &SyncEngine::syncFinished);
 
-    SyncEngine::instance().forceSync();
+    m_syncEngine.forceSync();
     
     QCOMPARE(spyStarted.count(), 1);
     
@@ -90,8 +91,8 @@ void SyncTest::testFetchFullContent()
     QVERIFY(!articles.isEmpty());
     qint64 testId = articles.first().id;
 
-    QSignalSpy spyUpdated(&SyncEngine::instance(), &SyncEngine::articleContentUpdated);
-    SyncEngine::instance().fetchFullContent(testId);
+    QSignalSpy spyUpdated(&m_syncEngine, &SyncEngine::articleContentUpdated);
+    m_syncEngine.fetchFullContent(testId);
 
     // Wait for the update (Miniflux can be slow to reach upstream)
     QVERIFY(spyUpdated.wait(10000));
