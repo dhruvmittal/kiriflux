@@ -47,6 +47,7 @@ Kirigami.Page {
     readonly property bool isDarkTheme: (themedBgColor.r + themedBgColor.g + themedBgColor.b) < 1.5
     readonly property color flowCanvasColor: isDarkTheme ? Qt.darker(themedBgColor, 1.25) : Qt.darker(themedBgColor, 1.05)
     readonly property color flowCardColor: isDarkTheme ? Qt.lighter(themedBgColor, 1.10) : Qt.lighter(themedBgColor, 1.05)
+    readonly property color flowHeaderBandColor: isDarkTheme ? Qt.lighter(themedBgColor, 1.22) : Qt.darker(themedBgColor, 1.03)
     readonly property color flowCardBorderColor: Qt.rgba(themedTextColor.r, themedTextColor.g, themedTextColor.b, isDarkTheme ? 0.10 : 0.12)
 
     function colorToCss(c) {
@@ -58,6 +59,21 @@ Kirigami.Page {
         if (f.pixelSize > 0) return f.pixelSize + "px";
         if (f.pointSize > 0) return f.pointSize + "pt";
         return fallback;
+    }
+
+    function fontWithWeight(f, weight) {
+        if (!f) return Qt.font({ weight: weight });
+        let spec = {
+            family: f.family,
+            weight: weight,
+            italic: f.italic
+        };
+        if (f.pixelSize > 0) {
+            spec.pixelSize = f.pixelSize;
+        } else if (f.pointSize > 0) {
+            spec.pointSize = f.pointSize;
+        }
+        return Qt.font(spec);
     }
 
     function formatMetadata(feedTitle, author, publishedAt) {
@@ -726,8 +742,8 @@ Kirigami.Page {
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top
                             anchors.topMargin: Kirigami.Units.largeSpacing * 1.5
-                            height: cardContent.implicitHeight + Kirigami.Units.largeSpacing * 4
-                            radius: 8
+                            height: cardColumn.implicitHeight + 2
+                            radius: 10
                             color: root.flowCardColor
                             border.width: 1
                             border.color: flowDelegate.isActiveCard ? Kirigami.Theme.highlightColor : root.flowCardBorderColor
@@ -749,38 +765,32 @@ Kirigami.Page {
                                 }
                             }
 
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                anchors.topMargin: 6
-                                anchors.bottomMargin: 6
-                                width: 3
-                                radius: 1.5
-                                color: Kirigami.Theme.highlightColor
-                                visible: flowDelegate.isActiveCard
-                            }
-
                             ColumnLayout {
-                                id: cardContent
+                                id: cardColumn
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
-                                anchors.margins: Kirigami.Units.largeSpacing * 2
-                                spacing: Kirigami.Units.largeSpacing
+                                anchors.margins: 1
+                                spacing: 0
 
-                                RowLayout {
+                                Kirigami.ShadowedRectangle {
                                     Layout.fillWidth: true
-                                    spacing: Kirigami.Units.mediumSpacing
+                                    implicitHeight: headerBandRow.implicitHeight + Kirigami.Units.mediumSpacing * 2
+                                    color: root.flowHeaderBandColor
+                                    corners.topLeftRadius: 9
+                                    corners.topRightRadius: 9
+                                    corners.bottomLeftRadius: 0
+                                    corners.bottomRightRadius: 0
+                                    shadow.size: 0
 
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: Kirigami.Units.smallSpacing / 2
-
-                                        ReaderText {
-                                            text: model.title || ""
-                                            font: settings.articleViewTitleFont
-                                        }
+                                    RowLayout {
+                                        id: headerBandRow
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: Kirigami.Units.largeSpacing * 2
+                                        anchors.rightMargin: Kirigami.Units.largeSpacing * 2
+                                        spacing: Kirigami.Units.mediumSpacing
 
                                         RowLayout {
                                             Layout.fillWidth: true
@@ -795,54 +805,81 @@ Kirigami.Page {
                                                 Layout.alignment: Qt.AlignVCenter
                                             }
 
-                                            ReaderText {
-                                                text: root.formatMetadata(model.feedTitle || "", model.author || "", model.publishedAt || null)
+                                            QQC2.Label {
+                                                text: model.feedTitle || ""
+                                                font: root.fontWithWeight(settings ? settings.articleViewInfoFont : null, Font.Medium)
+                                                elide: Text.ElideRight
+                                                Layout.maximumWidth: 260
+                                            }
+
+                                            QQC2.Label {
+                                                text: (model.author && model.author !== model.feedTitle) ? ("• " + model.author) : ""
+                                                visible: text !== ""
+                                                font: settings.articleViewInfoFont
+                                                opacity: 0.65
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            spacing: Kirigami.Units.mediumSpacing
+
+                                            QQC2.Label {
+                                                text: model.publishedAt ? new Date(model.publishedAt).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+                                                visible: text !== ""
                                                 font: settings.articleViewInfoFont
                                                 opacity: 0.7
                                             }
-                                        }
-                                    }
 
-                                    RowLayout {
-                                        Layout.alignment: Qt.AlignTop
-                                        spacing: Kirigami.Units.smallSpacing
+                                            Kirigami.Icon {
+                                                source: "favorite"
+                                                visible: Boolean(model.starred)
+                                                implicitWidth: 14
+                                                implicitHeight: 14
+                                                color: Kirigami.Theme.neutralTextColor
+                                                Layout.alignment: Qt.AlignVCenter
+                                            }
 
-                                        Kirigami.Icon {
-                                            source: "favorite"
-                                            visible: Boolean(model.starred)
-                                            implicitWidth: 14
-                                            implicitHeight: 14
-                                            color: Kirigami.Theme.neutralTextColor
-                                            Layout.alignment: Qt.AlignVCenter
-                                        }
-
-                                        Rectangle {
-                                            implicitWidth: 7
-                                            implicitHeight: 7
-                                            radius: 3.5
-                                            color: Kirigami.Theme.highlightColor
-                                            visible: model.status === "unread"
-                                            Layout.alignment: Qt.AlignVCenter
+                                            Rectangle {
+                                                implicitWidth: 7
+                                                implicitHeight: 7
+                                                radius: 3.5
+                                                color: Kirigami.Theme.highlightColor
+                                                visible: model.status === "unread"
+                                                Layout.alignment: Qt.AlignVCenter
+                                            }
                                         }
                                     }
                                 }
 
                                 Kirigami.Separator {
                                     Layout.fillWidth: true
-                                    opacity: 0.6
+                                    opacity: 0.7
                                 }
 
-                                ReaderText {
-                                    textFormat: TextEdit.RichText
-                                    baseUrl: model.url || ""
-                                    font: settings.articleViewTextFont
-                                    text: root.formatReaderHtml(model.content || "", model.url || "", flowScroll.debouncedMaxImgWidth)
-                                    onLinkActivated: (link) => {
-                                        if (link.startsWith("kiriflux-img:")) {
-                                            imageLightbox.imageSource = root.resolveImageUrl(link, model.url || "");
-                                            imageLightbox.open();
-                                        } else {
-                                            Qt.openUrlExternally(link);
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.margins: Kirigami.Units.largeSpacing * 2
+                                    spacing: Kirigami.Units.largeSpacing
+
+                                    ReaderText {
+                                        text: model.title || ""
+                                        font: settings.articleViewTitleFont
+                                    }
+
+                                    ReaderText {
+                                        textFormat: TextEdit.RichText
+                                        baseUrl: model.url || ""
+                                        font: settings.articleViewTextFont
+                                        text: root.formatReaderHtml(model.content || "", model.url || "", flowScroll.debouncedMaxImgWidth)
+                                        onLinkActivated: (link) => {
+                                            if (link.startsWith("kiriflux-img:")) {
+                                                imageLightbox.imageSource = root.resolveImageUrl(link, model.url || "");
+                                                imageLightbox.open();
+                                            } else {
+                                                Qt.openUrlExternally(link);
+                                            }
                                         }
                                     }
                                 }
