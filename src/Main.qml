@@ -69,6 +69,18 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    Connections {
+        target: articleListModel
+        function onBulkMarkedRead(count) {
+            root.showPassiveNotification(
+                i18np("Marked 1 article as read", "Marked %1 articles as read", count),
+                "long",
+                i18n("Undo"),
+                function() { articleListModel.undoLastBulkMarkRead(); }
+            );
+        }
+    }
+
     // ── Layout Control Properties ──────────────────────────────────
     // 3 columns: Drawer pinned (modal=false) + pageStack wide
     // 2 columns: Drawer modal (closeable) + pageStack wide

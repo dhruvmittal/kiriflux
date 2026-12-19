@@ -223,6 +223,7 @@ private slots:
     void testPostDeltaCountersSelfHeal();
     void testErrorIsolationCancellationAccountSwitchAndCaptivePortal();
     void testIconsFullContentAndLifecycle();
+    void testFetchFullContentAutoAndDedup();
 };
 
 void BatchSyncTest::initTestCase()
@@ -1217,6 +1218,65 @@ void BatchSyncTest::testIconsFullContentAndLifecycle()
     QVERIFY(spyContent.wait(2000));
     QCOMPARE(DatabaseManager::instance().getArticleById(500)->content, QStringLiteral("<p>Full Body</p>"));
 
+    engine.shutdown();
+}
+
+void BatchSyncTest::testFetchFullContentAutoAndDedup()
+{
+    LocalMinifluxStub stub;
+    QVERIFY(stub.start());
+
+    int fetchCount = 0;
+    stub.handler = [&fetchCount](const HttpRequest& req) -> HttpResponse {
+        if (req.path == "/v1/entries/501/fetch-content") {
+            ++fetchCount;
+            return {200, R"({"content":"<p>Auto Full Body</p>"})"};
+        }
+        if (req.path == "/v1/entries/502/fetch-content") {
+            ++fetchCount;
+            return {200, R"({"content":"<p>Non-Sticky</p>"})"};
+        }
+        return {404, "{}"};
+    };
+
+    DatabaseManager::instance().saveFeeds({
+        {10, QStringLiteral("Sticky Feed"), {}, {}, 1, 0, 0, false},
+        {20, QStringLiteral("Normal Feed"), {}, {}, 1, 0, 0, false}
+    });
+    Article a1; a1.id = 501; a1.feedId = 10; a1.title = QStringLiteral("A1"); a1.content = QStringLiteral("short"); a1.status = ArticleStatus::Unread;
+    Article a2; a2.id = 502; a2.feedId = 20; a2.title = QStringLiteral("A2"); a2.content = QStringLiteral("short"); a2.status = ArticleStatus::Unread;
+    DatabaseManager::instance().saveArticles({a1, a2});
+
+    Settings::self()->setApiUrl(stub.baseUrl());
+    Settings::self()->setAutoFullContentFeeds({QStringLiteral("10")});
+    Settings::self()->save();
+
+    SyncEngine engine;
+    QSignalSpy spyContent(&engine, &SyncEngine::articleContentUpdated);
+
+    // Non-sticky feed 20 must NOT trigger auto-fetch
+    engine.fetchFullContentIfAuto(502, 20);
+    QTest::qWait(80);
+    QCOMPARE(fetchCount, 0);
+
+    // Sticky feed 10 triggers auto-fetch once
+    engine.fetchFullContentIfAuto(501, 10);
+    QVERIFY(spyContent.wait(2000));
+    QCOMPARE(fetchCount, 1);
+    QCOMPARE(DatabaseManager::instance().getArticleById(501)->content, QStringLiteral("<p>Auto Full Body</p>"));
+
+    // Second auto-fetch call for same entry 501 is deduplicated (session guard)
+    engine.fetchFullContentIfAuto(501, 10);
+    QTest::qWait(80);
+    QCOMPARE(fetchCount, 1);
+
+    // Manual fetchFullContent still forces a fetch
+    engine.fetchFullContent(501);
+    QVERIFY(spyContent.wait(2000));
+    QCOMPARE(fetchCount, 2);
+
+    Settings::self()->setAutoFullContentFeeds({});
+    Settings::self()->save();
     engine.shutdown();
 }
 

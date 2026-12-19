@@ -101,6 +101,9 @@
     <entry name="ContinuousFlowScopes" type="StringList">
       <label>Per-scope continuous flow overrides (all:0|1, c:&lt;id&gt;:0|1, f:&lt;id&gt;:0|1)</label>
     </entry>
+    <entry name="AutoFullContentFeeds" type="StringList">
+      <label>Feed IDs that automatically fetch full content when an article is opened</label>
+    </entry>
   </group>
   <group name="Fonts">
     <entry name="LeftPaneFont" type="Font">

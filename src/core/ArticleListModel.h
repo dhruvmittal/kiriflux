@@ -16,6 +16,7 @@ class ArticleListModel : public QAbstractListModel
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentNameChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(bool continuousFlow READ continuousFlow NOTIFY continuousFlowChanged)
+    Q_PROPERTY(int autoFullContentRevision READ autoFullContentRevision NOTIFY autoFullContentFeedsChanged)
 
 public:
     enum Roles {
@@ -58,6 +59,7 @@ public:
 
     QString currentName() const;
     bool continuousFlow() const;
+    int autoFullContentRevision() const { return m_autoFullContentRevision; }
 
 public slots:
     void refresh(bool forceReset = false);
@@ -68,9 +70,14 @@ public slots:
     void markArticlesAsReadByIds(const QList<qint64>& ids, bool read = true);
     void markReadUpTo(int endIndex);
     void markAllAsRead();
+    Q_INVOKABLE void markOlderThanDays(int days);
+    Q_INVOKABLE void markScopeOlderThanDays(qint64 feedId, qint64 categoryId, int days);
+    Q_INVOKABLE void undoLastBulkMarkRead();
     void toggleStarred(int index);
     void toggleStarredById(qint64 id);
     Q_INVOKABLE void toggleContinuousFlow();
+    Q_INVOKABLE bool isAutoFullContentFeed(qint64 feedId) const;
+    Q_INVOKABLE void toggleAutoFullContentFeed(qint64 feedId);
     Q_INVOKABLE QVariantMap get(int row) const;
     Q_INVOKABLE QVariantMap getById(qint64 id) const;
     Q_INVOKABLE qint64 idAt(int row) const;
@@ -83,6 +90,8 @@ signals:
     void currentNameChanged();
     void countChanged();
     void continuousFlowChanged();
+    void bulkMarkedRead(int count);
+    void autoFullContentFeedsChanged();
 
 private:
     SyncEngine *m_syncEngine{nullptr};
@@ -91,5 +100,7 @@ private:
     qint64 m_currentCategoryId = -1;
     QString m_filterMode = QStringLiteral("all"); // "all", "unread", or "starred"
     QString m_searchQuery;
+    QList<qint64> m_lastBulkMarkedIds;
+    int m_autoFullContentRevision = 0;
     int m_totalAvailableCount = 0;
 };

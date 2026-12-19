@@ -35,6 +35,8 @@ private slots:
     void testContinuousFlowInheritanceAndPruning();
     void testContinuousFlowPrunedAndLoadRevert();
     void testSearchQueryAndPaginationAndBulkGuard();
+    void testMarkOlderThanAndUndo();
+    void testAutoFullContentFeeds();
 
 private:
     void seedData();
@@ -752,6 +754,78 @@ void ArticleListModelTest::testSearchQueryAndPaginationAndBulkGuard()
     QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 0);
 
     Settings::self()->setLazyLoadingEnabled(false);
+}
+
+void ArticleListModelTest::testMarkOlderThanAndUndo()
+{
+    DatabaseManager::instance().clearAllData();
+    Feed f1{1, QStringLiteral("Feed 1"), {}, {}, 10, 0};
+    Feed f2{2, QStringLiteral("Feed 2"), {}, {}, 10, 0};
+    DatabaseManager::instance().saveFeeds({f1, f2});
+
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    Article a1; a1.id = 1; a1.feedId = 1; a1.title = QStringLiteral("F1 New"); a1.status = ArticleStatus::Unread; a1.publishedAt = now.addSecs(-60);
+    Article a2; a2.id = 2; a2.feedId = 1; a2.title = QStringLiteral("F1 10d"); a2.status = ArticleStatus::Unread; a2.publishedAt = now.addDays(-10);
+    Article a3; a3.id = 3; a3.feedId = 2; a3.title = QStringLiteral("F2 10d"); a3.status = ArticleStatus::Unread; a3.publishedAt = now.addDays(-10);
+    DatabaseManager::instance().saveArticles({a1, a2, a3});
+
+    ArticleListModel model;
+    model.setFilterMode(QStringLiteral("unread"));
+    model.setCurrentFeedId(1);
+    QCOMPARE(model.rowCount(), 2);
+
+    QSignalSpy bulkSpy(&model, &ArticleListModel::bulkMarkedRead);
+
+    // Mark feed 1 older than 7 days -> marks only #2
+    model.markOlderThanDays(7);
+    QCOMPARE(bulkSpy.count(), 1);
+    QCOMPARE(bulkSpy.at(0).at(0).toInt(), 1);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Unread);
+
+    // Switch away, hard reset, then Undo -> restores #2 to Unread with pending_actions='unread'
+    model.setCurrentFeedId(2);
+    model.undoLastBulkMarkRead();
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+    model.setCurrentFeedId(1);
+    QCOMPARE(model.rowCount(), 2);
+
+    // Double-undo is a no-op
+    model.undoLastBulkMarkRead();
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+
+    // Scoped markOlderThan on a non-active feed (feed 2 while viewing feed 1)
+    bulkSpy.clear();
+    model.markScopeOlderThanDays(2, -1, 7);
+    QCOMPARE(bulkSpy.count(), 1);
+    QCOMPARE(bulkSpy.at(0).at(0).toInt(), 1);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Unread);
+}
+
+void ArticleListModelTest::testAutoFullContentFeeds()
+{
+    Settings::self()->setAutoFullContentFeeds({});
+    Settings::self()->save();
+
+    ArticleListModel model;
+    QSignalSpy spy(&model, &ArticleListModel::autoFullContentFeedsChanged);
+
+    QVERIFY(!model.isAutoFullContentFeed(42));
+    QVERIFY(!model.isAutoFullContentFeed(-1));
+
+    model.toggleAutoFullContentFeed(42);
+    QVERIFY(model.isAutoFullContentFeed(42));
+    QVERIFY(!model.isAutoFullContentFeed(420));
+    QCOMPARE(spy.count(), 1);
+
+    model.toggleAutoFullContentFeed(42);
+    QVERIFY(!model.isAutoFullContentFeed(42));
+    QCOMPARE(spy.count(), 2);
+
+    Settings::self()->setAutoFullContentFeeds({});
+    Settings::self()->save();
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

@@ -42,6 +42,7 @@ public slots:
     void cancelSync();
     void shutdown();
     Q_INVOKABLE void fetchFullContent(qint64 entryId);
+    Q_INVOKABLE void fetchFullContentIfAuto(qint64 entryId, qint64 feedId);
 
 signals:
     void syncStarted();
@@ -104,6 +105,8 @@ private:
     QList<QPointer<QNetworkReply>> m_outboxReplies;
     QList<QPointer<QNetworkReply>> m_iconReplies;
     QList<QPointer<QNetworkReply>> m_contentReplies;
+    QSet<qint64> m_inFlightContentIds;
+    QSet<qint64> m_autoFetchAttemptedIds;
 
     int m_pageLimit = 200;
     int m_escapeHatchThreshold = 1000;

@@ -99,6 +99,11 @@ ArticleListModel::ArticleListModel(SyncEngine *syncEngine, QObject *parent)
 
     connect(Settings::self(), &Settings::ContinuousFlowScopesChanged,
             this, &ArticleListModel::continuousFlowChanged);
+    connect(Settings::self(), &Settings::AutoFullContentFeedsChanged,
+            this, [this]() {
+                ++m_autoFullContentRevision;
+                emit autoFullContentFeedsChanged();
+            });
 
     if (m_syncEngine) {
         connect(m_syncEngine, &SyncEngine::articlesUpdated, this, &ArticleListModel::refresh);
@@ -278,15 +283,23 @@ void ArticleListModel::toggleContinuousFlow()
 
 void ArticleListModel::markAllAsRead()
 {
+    markOlderThanDays(0);
+}
+
+void ArticleListModel::markOlderThanDays(int days)
+{
     if (!m_searchQuery.trimmed().isEmpty()) return;
     const bool starredOnly = (m_filterMode == QLatin1String("starred"));
-    const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(m_currentFeedId, m_currentCategoryId, starredOnly);
+    const QDateTime cutoff = (days > 0) ? QDateTime::currentDateTimeUtc().addDays(-days) : QDateTime();
+    const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(m_currentFeedId, m_currentCategoryId, starredOnly, cutoff);
 
     QSet<qint64> unreadSet(dbUnreadIds.begin(), dbUnreadIds.end());
     for (const auto& a : m_articles) {
-        if (a.status == ArticleStatus::Unread) {
-            unreadSet.insert(a.id);
+        if (a.status != ArticleStatus::Unread) continue;
+        if (days > 0) {
+            if (!a.publishedAt.isValid() || a.publishedAt.toUTC() >= cutoff) continue;
         }
+        unreadSet.insert(a.id);
     }
 
     if (unreadSet.isEmpty()) return;
@@ -299,7 +312,7 @@ void ArticleListModel::markAllAsRead()
 
     // Update local state and notify UI
     for (int i = 0; i < m_articles.count(); ++i) {
-        if (m_articles[i].status == ArticleStatus::Unread) {
+        if (unreadSet.contains(m_articles[i].id) && m_articles[i].status == ArticleStatus::Unread) {
             m_articles[i].status = ArticleStatus::Read;
             QModelIndex qidx = index(i, 0);
             emit dataChanged(qidx, qidx, {StatusRole});
@@ -307,8 +320,87 @@ void ArticleListModel::markAllAsRead()
     }
 
     if (Settings::self()->lazyLoadingEnabled() && m_filterMode == QLatin1String("unread")) {
-        m_totalAvailableCount = m_articles.size();
+        m_totalAvailableCount = DatabaseManager::instance().countArticles(m_currentFeedId, m_currentCategoryId, ArticleStatus::Unread, false, m_searchQuery);
     }
+
+    QList<qint64> realIds;
+    realIds.reserve(unreadIds.size());
+    for (qint64 id : unreadIds) {
+        if (id > 0) {
+            realIds.append(id);
+        }
+    }
+    m_lastBulkMarkedIds = std::move(realIds);
+    if (!m_lastBulkMarkedIds.isEmpty()) {
+        emit bulkMarkedRead(static_cast<int>(m_lastBulkMarkedIds.size()));
+    }
+}
+
+void ArticleListModel::markScopeOlderThanDays(qint64 feedId, qint64 categoryId, int days)
+{
+    const QDateTime cutoff = (days > 0) ? QDateTime::currentDateTimeUtc().addDays(-days) : QDateTime();
+    const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(feedId, categoryId, false, cutoff);
+    if (dbUnreadIds.isEmpty()) return;
+
+    DatabaseManager::instance().markArticlesAsRead(dbUnreadIds, true);
+    if (m_syncEngine) {
+        m_syncEngine->schedulePush();
+    }
+
+    QSet<qint64> idSet(dbUnreadIds.begin(), dbUnreadIds.end());
+    for (int i = 0; i < m_articles.count(); ++i) {
+        if (idSet.contains(m_articles.at(i).id) && m_articles.at(i).status == ArticleStatus::Unread) {
+            m_articles[i].status = ArticleStatus::Read;
+            QModelIndex qidx = index(i, 0);
+            emit dataChanged(qidx, qidx, {StatusRole});
+        }
+    }
+
+    if (Settings::self()->lazyLoadingEnabled() && m_filterMode == QLatin1String("unread")) {
+        m_totalAvailableCount = DatabaseManager::instance().countArticles(m_currentFeedId, m_currentCategoryId, ArticleStatus::Unread, false, m_searchQuery);
+    }
+
+    QList<qint64> realIds;
+    realIds.reserve(dbUnreadIds.size());
+    for (qint64 id : dbUnreadIds) {
+        if (id > 0) {
+            realIds.append(id);
+        }
+    }
+    m_lastBulkMarkedIds = std::move(realIds);
+    if (!m_lastBulkMarkedIds.isEmpty()) {
+        emit bulkMarkedRead(static_cast<int>(m_lastBulkMarkedIds.size()));
+    }
+}
+
+void ArticleListModel::undoLastBulkMarkRead()
+{
+    if (m_lastBulkMarkedIds.isEmpty()) return;
+    const QList<qint64> ids = std::move(m_lastBulkMarkedIds);
+    m_lastBulkMarkedIds.clear();
+
+    markArticlesAsReadByIds(ids, false);
+    refresh(false);
+}
+
+bool ArticleListModel::isAutoFullContentFeed(qint64 feedId) const
+{
+    if (feedId <= 0) return false;
+    return Settings::self()->autoFullContentFeeds().contains(QString::number(feedId));
+}
+
+void ArticleListModel::toggleAutoFullContentFeed(qint64 feedId)
+{
+    if (feedId <= 0) return;
+    const QString key = QString::number(feedId);
+    QStringList feeds = Settings::self()->autoFullContentFeeds();
+    if (feeds.contains(key)) {
+        feeds.removeAll(key);
+    } else {
+        feeds.append(key);
+    }
+    Settings::self()->setAutoFullContentFeeds(feeds);
+    Settings::self()->save();
 }
 
 void ArticleListModel::toggleStarred(int index)

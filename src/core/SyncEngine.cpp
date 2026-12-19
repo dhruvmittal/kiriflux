@@ -260,6 +260,7 @@ void SyncEngine::shutdown()
     abortReplies(m_iconReplies);
 
     ++m_contentGen;
+    m_inFlightContentIds.clear();
     abortReplies(m_contentReplies);
 }
 
@@ -292,6 +293,10 @@ void SyncEngine::resetAndResync()
 {
     cancelSync();
     cancelPush();
+    ++m_contentGen;
+    m_inFlightContentIds.clear();
+    m_autoFetchAttemptedIds.clear();
+    abortReplies(m_contentReplies);
 
     const QString apiUrl = Settings::self()->apiUrl();
     const QString apiKey = Settings::self()->apiKey();
@@ -1213,12 +1218,16 @@ void SyncEngine::processIconQueue()
 
 void SyncEngine::fetchFullContent(qint64 entryId)
 {
+    if (entryId <= 0 || m_inFlightContentIds.contains(entryId)) {
+        return;
+    }
     const QString apiUrl = Settings::self()->apiUrl();
     const QString apiKey = Settings::self()->apiKey();
     if (apiUrl.isEmpty() || apiKey.isEmpty()) {
         return;
     }
 
+    m_inFlightContentIds.insert(entryId);
     const quint64 contentGen = m_contentGen;
     const QPointer<QNetworkReply> reply = m_client->fetchArticleContent(
         apiUrl, apiKey, entryId, this,
@@ -1226,6 +1235,7 @@ void SyncEngine::fetchFullContent(qint64 entryId)
             if (contentGen != m_contentGen) {
                 return;
             }
+            m_inFlightContentIds.remove(entryId);
             if (err) {
                 qCWarning(KIRIFLUX_SYNC) << "Failed to fetch full content for entry" << entryId << ":" << err->message;
                 return;
@@ -1234,4 +1244,19 @@ void SyncEngine::fetchFullContent(qint64 entryId)
             emit articleContentUpdated(entryId);
         });
     trackReply(m_contentReplies, reply);
+}
+
+void SyncEngine::fetchFullContentIfAuto(qint64 entryId, qint64 feedId)
+{
+    if (entryId <= 0 || feedId <= 0) {
+        return;
+    }
+    if (!Settings::self()->autoFullContentFeeds().contains(QString::number(feedId))) {
+        return;
+    }
+    if (m_autoFetchAttemptedIds.contains(entryId) || m_inFlightContentIds.contains(entryId) || m_inFlightContentIds.size() >= 2) {
+        return;
+    }
+    m_autoFetchAttemptedIds.insert(entryId);
+    fetchFullContent(entryId);
 }

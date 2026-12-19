@@ -14,6 +14,65 @@ Kirigami.GlobalDrawer {
     modal: isMobile
     collapsed: false
 
+    // Single shared right-click menu for all categories & feeds
+    QQC2.Menu {
+        id: scopeContextMenu
+        property var targetFeedId: -1
+        property var targetCategoryId: -1
+        property string targetTitle: ""
+
+        function openForCategory(catId, title) {
+            targetFeedId = -1;
+            targetCategoryId = catId;
+            targetTitle = title || "";
+            popup();
+        }
+
+        function openForFeed(feedId, title) {
+            targetFeedId = feedId;
+            targetCategoryId = -1;
+            targetTitle = title || "";
+            popup();
+        }
+
+        QQC2.MenuItem {
+            text: i18n("Mark All Read")
+            icon.name: "mail-mark-read"
+            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 0)
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: i18n("Mark Older Than 1 Day")
+            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 1)
+        }
+        QQC2.MenuItem {
+            text: i18n("Mark Older Than 7 Days")
+            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 7)
+        }
+        QQC2.MenuItem {
+            text: i18n("Mark Older Than 1 Month")
+            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 30)
+        }
+        QQC2.MenuItem {
+            text: i18n("Mark Older Than 3 Months")
+            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 90)
+        }
+        QQC2.MenuSeparator {
+            visible: scopeContextMenu.targetFeedId > 0
+        }
+        QQC2.MenuItem {
+            text: i18n("Always Fetch Full Content")
+            checkable: true
+            visible: scopeContextMenu.targetFeedId > 0
+            checked: (articleListModel.autoFullContentRevision >= 0) && scopeContextMenu.targetFeedId > 0 && articleListModel.isAutoFullContentFeed(scopeContextMenu.targetFeedId)
+            onTriggered: {
+                if (scopeContextMenu.targetFeedId > 0) {
+                    articleListModel.toggleAutoFullContentFeed(scopeContextMenu.targetFeedId);
+                }
+            }
+        }
+    }
+
     component UnreadBadge : Rectangle {
         property int count: 0
         property bool highlighted: false
@@ -109,6 +168,12 @@ Kirigami.GlobalDrawer {
                             articleListModel.currentCategoryId = categoryItem.catId;
                         }
 
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: scopeContextMenu.openForCategory(categoryItem.catId, model.title)
+                        }
+
                         contentItem: RowLayout {
                             Kirigami.Icon {
                                 source: categoryItem.expanded ? "arrow-down" : "arrow-right"
@@ -151,6 +216,12 @@ Kirigami.GlobalDrawer {
                             Layout.leftMargin: Kirigami.Units.largeSpacing
                             highlighted: articleListModel.currentFeedId === model.id
                             onClicked: articleListModel.currentFeedId = model.id
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.RightButton
+                                onClicked: scopeContextMenu.openForFeed(model.id, model.title)
+                            }
                             
                             contentItem: RowLayout {
                                 QQC2.Label {
@@ -186,6 +257,12 @@ Kirigami.GlobalDrawer {
                     Layout.fillWidth: true
                     highlighted: articleListModel.currentFeedId === model.id
                     onClicked: articleListModel.currentFeedId = model.id
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onClicked: scopeContextMenu.openForFeed(model.id, model.title)
+                    }
                     
                     contentItem: RowLayout {
                         Kirigami.Icon {

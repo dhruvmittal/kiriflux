@@ -37,6 +37,7 @@ Kirigami.Page {
     property bool isUnread: false
     property string articleUrl: ""
     property var articleId: null
+    property var articleFeedId: null
     property string hoveredLinkUrl: ""
 
     readonly property int maxReaderWidth: 760
@@ -147,6 +148,7 @@ Kirigami.Page {
         if (!article || article.id === undefined) return false;
         root.hoveredLinkUrl = "";
         root.articleId = article.id;
+        root.articleFeedId = (article.feedId !== undefined) ? article.feedId : null;
         root.articleTitle = article.title || "";
         root.articleContent = article.content || "";
         root.feedTitle = article.feedTitle || "";
@@ -239,6 +241,7 @@ Kirigami.Page {
     function clearArticle() {
         root.hoveredLinkUrl = "";
         root.articleId = null;
+        root.articleFeedId = null;
         root.articleTitle = "";
         root.articleContent = "";
         root.feedTitle = "";
@@ -1214,6 +1217,19 @@ Kirigami.Page {
                 }
             }
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+        },
+        Kirigami.Action {
+            text: i18n("Always Fetch Full Content for This Feed")
+            icon.name: "download"
+            checkable: true
+            enabled: root.articleFeedId !== null && root.articleFeedId > 0
+            checked: (articleListModel.autoFullContentRevision >= 0) && root.articleFeedId !== null && root.articleFeedId > 0 && articleListModel.isAutoFullContentFeed(root.articleFeedId)
+            onTriggered: {
+                if (root.articleFeedId !== null && root.articleFeedId > 0) {
+                    articleListModel.toggleAutoFullContentFeed(root.articleFeedId)
+                }
+            }
+            displayHint: Kirigami.DisplayHint.AlwaysHide
         }
     ]
 

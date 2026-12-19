@@ -968,7 +968,7 @@ int DatabaseManager::countArticles(qint64 feedId, qint64 categoryId, ArticleStat
     return 0;
 }
 
-QList<qint64> DatabaseManager::getUnreadArticleIds(qint64 feedId, qint64 categoryId, bool filterStarred) const
+QList<qint64> DatabaseManager::getUnreadArticleIds(qint64 feedId, qint64 categoryId, bool filterStarred, const QDateTime& olderThanUtc) const
 {
     QList<qint64> ids;
     QSqlQuery query(getDb());
@@ -978,6 +978,10 @@ QList<qint64> DatabaseManager::getUnreadArticleIds(qint64 feedId, qint64 categor
         "WHERE 1=1 ");
     QList<QVariant> binds;
     appendArticleFilter(sql, binds, feedId, categoryId, ArticleStatus::Unread, filterStarred);
+    if (olderThanUtc.isValid()) {
+        sql += QStringLiteral("AND a.published_at IS NOT NULL AND a.published_at != '' AND a.published_at < ? ");
+        binds.append(olderThanUtc.toUTC().toString(Qt::ISODate));
+    }
 
     query.prepare(sql);
     for (const auto& b : binds) {

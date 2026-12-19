@@ -61,12 +61,33 @@ Kirigami.Page {
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
-            text: i18n("Mark All Read")
+            id: markReadAction
+            text: i18n("Mark Read")
             icon.name: "mail-mark-read"
-            onTriggered: articleListModel.markAllAsRead()
             visible: articleListModel.count > 0
             enabled: articleListModel.searchQuery.trim() === ""
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            Kirigami.Action {
+                text: i18n("All Unread")
+                icon.name: "mail-mark-read"
+                onTriggered: articleListModel.markOlderThanDays(0)
+            }
+            Kirigami.Action {
+                text: i18n("Older than 1 day")
+                onTriggered: articleListModel.markOlderThanDays(1)
+            }
+            Kirigami.Action {
+                text: i18n("Older than 7 days")
+                onTriggered: articleListModel.markOlderThanDays(7)
+            }
+            Kirigami.Action {
+                text: i18n("Older than 1 month")
+                onTriggered: articleListModel.markOlderThanDays(30)
+            }
+            Kirigami.Action {
+                text: i18n("Older than 3 months")
+                onTriggered: articleListModel.markOlderThanDays(90)
+            }
         },
         Kirigami.Action {
             id: filterAction
@@ -119,6 +140,11 @@ Kirigami.Page {
         // Automatic Read Marking: On Open
         if (settings.markAsReadOnOpen && model.status === "unread") {
             articleListModel.markAsRead(index, true);
+        }
+
+        // Per-feed Sticky Full Content (explicit opens only; never on passive Continuous Flow scroll)
+        if (!articleListModel.continuousFlow && syncEngine) {
+            syncEngine.fetchFullContentIfAuto(model.id, model.feedId);
         }
     }
 

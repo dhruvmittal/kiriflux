@@ -27,6 +27,7 @@ private slots:
     void testOrphanSafePruning();
     void testReconciliationAndUnreadCounts();
     void testFts5SearchAndSync();
+    void testUnreadArticleIdsOlderThan();
 };
 
 void DatabaseManagerTest::initTestCase()
@@ -679,6 +680,41 @@ void DatabaseManagerTest::testFts5SearchAndSync()
     // Clear all wipes FTS5 cleanly
     DatabaseManager::instance().clearAllData();
     QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("zephyr")), 0);
+}
+
+void DatabaseManagerTest::testUnreadArticleIdsOlderThan()
+{
+    DatabaseManager::instance().clearAllData();
+
+    Feed f1{101, QStringLiteral("F1"), {}, {}, 1, 0, 0, false};
+    DatabaseManager::instance().saveFeeds({f1});
+
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    Article aFresh; aFresh.id = 1; aFresh.feedId = 101; aFresh.title = QStringLiteral("Fresh"); aFresh.status = ArticleStatus::Unread; aFresh.publishedAt = now.addSecs(-3600);
+    Article a3d; a3d.id = 2; a3d.feedId = 101; a3d.title = QStringLiteral("3 days"); a3d.status = ArticleStatus::Unread; a3d.publishedAt = now.addDays(-3);
+    Article a15d; a15d.id = 3; a15d.feedId = 101; a15d.title = QStringLiteral("15 days"); a15d.status = ArticleStatus::Unread; a15d.publishedAt = now.addDays(-15);
+    Article a45d; a45d.id = 4; a45d.feedId = 101; a45d.title = QStringLiteral("45 days"); a45d.status = ArticleStatus::Unread; a45d.publishedAt = now.addDays(-45);
+    Article aDateless; aDateless.id = 5; aDateless.feedId = 101; aDateless.title = QStringLiteral("No date"); aDateless.status = ArticleStatus::Unread; aDateless.publishedAt = QDateTime();
+    Article aReadOld; aReadOld.id = 6; aReadOld.feedId = 101; aReadOld.title = QStringLiteral("Already read"); aReadOld.status = ArticleStatus::Read; aReadOld.publishedAt = now.addDays(-100);
+    DatabaseManager::instance().saveArticles({aFresh, a3d, a15d, a45d, aDateless, aReadOld});
+
+    // All unread (no cutoff): 1, 2, 3, 4, 5
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds(101).size(), 5);
+
+    // Older than 1 day: 2, 3, 4 (dateless #5 must NOT be included!)
+    auto old1 = DatabaseManager::instance().getUnreadArticleIds(101, -1, false, now.addDays(-1));
+    QSet<qint64> set1(old1.begin(), old1.end());
+    QCOMPARE(set1, (QSet<qint64>{2, 3, 4}));
+
+    // Older than 7 days: 3, 4
+    auto old7 = DatabaseManager::instance().getUnreadArticleIds(101, -1, false, now.addDays(-7));
+    QSet<qint64> set7(old7.begin(), old7.end());
+    QCOMPARE(set7, (QSet<qint64>{3, 4}));
+
+    // Older than 30 days: 4 only
+    auto old30 = DatabaseManager::instance().getUnreadArticleIds(101, -1, false, now.addDays(-30));
+    QSet<qint64> set30(old30.begin(), old30.end());
+    QCOMPARE(set30, (QSet<qint64>{4}));
 }
 
 QTEST_GUILESS_MAIN(DatabaseManagerTest)
