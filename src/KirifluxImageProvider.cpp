@@ -9,6 +9,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QThreadPool>
 #include <QUrl>
 
 struct KirifluxImageResponse::State
@@ -204,16 +205,44 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
                 return;
             }
 
-            QImage img = QImage::fromData(payload);
-            if (img.isNull()) {
-                completeState(state, {}, QStringLiteral("Invalid image data"));
+            if (QCoreApplication::closingDown()) {
                 return;
             }
 
-            if (requestedSize.isValid() && !requestedSize.isEmpty()) {
-                img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            }
-            completeState(state, std::move(img), QString());
+            QThreadPool::globalInstance()->start([state, payload, requestedSize]() {
+                if (QCoreApplication::closingDown()) {
+                    return;
+                }
+                {
+                    QMutexLocker lock(&state->mutex);
+                    if (state->cancelled || state->completed) {
+                        return;
+                    }
+                }
+
+                QImage img = QImage::fromData(payload);
+                if (img.isNull()) {
+                    if (!QCoreApplication::closingDown()) {
+                        completeState(state, {}, QStringLiteral("Invalid image data"));
+                    }
+                    return;
+                }
+
+                if (requestedSize.isValid() && !requestedSize.isEmpty()) {
+                    {
+                        QMutexLocker lock(&state->mutex);
+                        if (state->cancelled || state->completed) {
+                            return;
+                        }
+                    }
+                    img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                }
+
+                if (QCoreApplication::closingDown()) {
+                    return;
+                }
+                completeState(state, std::move(img), QString());
+            });
         });
         return;
     }

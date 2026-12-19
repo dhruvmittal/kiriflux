@@ -14,6 +14,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <atomic>
 #include <memory>
@@ -35,6 +36,25 @@ QByteArray makePngBytes(int w = 4, int h = 4, Qt::GlobalColor color = Qt::blue)
     return out;
 }
 
+QByteArray makeLargePngBytes(int w = 512, int h = 512)
+{
+    QImage img(w, h, QImage::Format_RGBA8888);
+    for (int y = 0; y < h; ++y) {
+        uchar *line = img.scanLine(y);
+        for (int x = 0; x < w; ++x) {
+            line[x * 4 + 0] = static_cast<uchar>((x * 3 + y) & 0xFF);
+            line[x * 4 + 1] = static_cast<uchar>((y * 5 + x) & 0xFF);
+            line[x * 4 + 2] = static_cast<uchar>((x ^ y) & 0xFF);
+            line[x * 4 + 3] = 0xFF;
+        }
+    }
+    QByteArray out;
+    QBuffer buf(&out);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    return out;
+}
+
 class LoopbackImageServer : public QObject
 {
     Q_OBJECT
@@ -42,6 +62,7 @@ public:
     explicit LoopbackImageServer(QObject *parent = nullptr)
         : QObject(parent)
         , m_pngBytes(makePngBytes(4, 4, Qt::darkGreen))
+        , m_largePngBytes(makeLargePngBytes(512, 512))
     {
         connect(&m_server, &QTcpServer::newConnection, this, &LoopbackImageServer::onNewConnection);
     }
@@ -110,6 +131,8 @@ private slots:
                     sendResponse("200 OK", "image/png", m_pngBytes, "Cache-Control: max-age=3600\r\n");
                 } else if (target.startsWith(QLatin1String("/fast/"))) {
                     sendResponse("200 OK", "image/png", m_pngBytes);
+                } else if (target.startsWith(QLatin1String("/large/"))) {
+                    sendResponse("200 OK", "image/png", m_largePngBytes);
                 } else if (target.startsWith(QLatin1String("/encoded/"))) {
                     lastEncodedTarget = target;
                     sendResponse("200 OK", "image/png", m_pngBytes);
@@ -134,6 +157,7 @@ private slots:
 private:
     QTcpServer m_server;
     QByteArray m_pngBytes;
+    QByteArray m_largePngBytes;
 };
 
 struct ResponseResult
@@ -506,6 +530,111 @@ private slots:
         item.reset();
         engine.reset();
         QTest::qWait(100);
+    }
+
+    void testLargePngScaledAndConcurrentCancel()
+    {
+        QThread worker;
+        worker.start();
+        QVERIFY(QTest::qWaitFor([&worker]() { return worker.eventDispatcher() != nullptr; }, 2000));
+
+        // 1. Single large PNG with smooth scaling requested
+        {
+            const ResponseResult r = runSingleOnThread(
+                &worker,
+                encodeImgId(m_server->urlString(QStringLiteral("/large/single.png"))),
+                QSize(128, 128));
+            QVERIFY(r.finished);
+            QCOMPARE(r.finishCount, 1);
+            QVERIFY(r.hasFactory);
+            QCOMPARE(r.imageSize, QSize(128, 128));
+            QVERIFY(r.errorString.isEmpty());
+        }
+
+        // 2. Concurrent large PNG decodes mixed with immediate/delayed cancellations and deletions
+        struct Stats {
+            std::atomic<int> validCompleted{0};
+            std::atomic<int> cancelledCompleted{0};
+            std::atomic<int> wrongThread{0};
+            std::atomic<int> doubleFinish{0};
+        };
+        auto stats = std::make_shared<Stats>();
+
+        QMetaObject::invokeMethod(worker.eventDispatcher(), [this, &worker, stats]() {
+            for (int i = 0; i < 8; ++i) {
+                QQuickImageResponse *resp = m_provider.requestImageResponse(
+                    encodeImgId(m_server->urlString(QStringLiteral("/large/ok_%1.png").arg(i))),
+                    QSize(96, 96));
+                auto fired = std::make_shared<int>(0);
+                QObject::connect(resp, &QQuickImageResponse::finished, resp, [resp, &worker, stats, fired]() {
+                    (*fired)++;
+                    if (*fired > 1) {
+                        stats->doubleFinish++;
+                    }
+                    if (QThread::currentThread() != &worker) {
+                        stats->wrongThread++;
+                    }
+                    std::unique_ptr<QQuickTextureFactory> factory(resp->textureFactory());
+                    if (factory && factory->textureSize() == QSize(96, 96) && resp->errorString().isEmpty()) {
+                        stats->validCompleted++;
+                    }
+                    resp->deleteLater();
+                });
+            }
+
+            for (int i = 0; i < 8; ++i) {
+                QQuickImageResponse *resp = m_provider.requestImageResponse(
+                    encodeImgId(m_server->urlString(QStringLiteral("/large/cancel_%1.png").arg(i))),
+                    QSize(96, 96));
+                auto fired = std::make_shared<int>(0);
+                QObject::connect(resp, &QQuickImageResponse::finished, resp, [resp, &worker, stats, fired]() {
+                    (*fired)++;
+                    if (*fired > 1) {
+                        stats->doubleFinish++;
+                    }
+                    if (QThread::currentThread() != &worker) {
+                        stats->wrongThread++;
+                    }
+                    stats->cancelledCompleted++;
+                    resp->deleteLater();
+                });
+                if (i < 4) {
+                    resp->cancel();
+                } else {
+                    QPointer<QQuickImageResponse> ptr(resp);
+                    QTimer::singleShot(i - 3, [ptr]() {
+                        if (ptr) {
+                            ptr->cancel();
+                        }
+                    });
+                }
+            }
+
+            for (int i = 0; i < 6; ++i) {
+                QQuickImageResponse *resp = m_provider.requestImageResponse(
+                    encodeImgId(m_server->urlString(QStringLiteral("/large/destroy_%1.png").arg(i))),
+                    QSize(96, 96));
+                if (i < 3) {
+                    delete resp;
+                } else {
+                    QPointer<QQuickImageResponse> ptr(resp);
+                    QTimer::singleShot(i - 2, [ptr]() {
+                        delete ptr.data();
+                    });
+                }
+            }
+        }, Qt::QueuedConnection);
+
+        QTRY_COMPARE_WITH_TIMEOUT(stats->validCompleted.load(), 8, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(stats->cancelledCompleted.load(), 8, 10000);
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QTest::qWait(50);
+
+        worker.quit();
+        QVERIFY(worker.wait(3000));
+
+        QCOMPARE(stats->wrongThread.load(), 0);
+        QCOMPARE(stats->doubleFinish.load(), 0);
     }
 
     void testInvalidRoutesAndSchemes()
