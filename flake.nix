@@ -124,7 +124,7 @@
             qtwayland
             plasma-integration
             breeze
-          ])}:$QT_PLUGIN_PATH"
+          ])}"
           export XDG_DATA_DIRS="${pkgs.kdePackages.kirigami}/share:${pkgs.kdePackages.breeze-icons}/share:$XDG_DATA_DIRS"
           export QT_QPA_PLATFORMTHEME="kde"
           export QT_QUICK_CONTROLS_STYLE="org.kde.desktop"

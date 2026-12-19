@@ -14,9 +14,13 @@ depends=(
   'kcoreaddons'
   'kdbusaddons'
   'ki18n'
+  'kimageformats'
   'kirigami'
   'qt6-base'
   'qt6-declarative'
+  'qt6-imageformats'
+  'qt6-svg'
+  'qt6-wayland'
   'qt6-webengine'
 )
 makedepends=(

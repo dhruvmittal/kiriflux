@@ -21,8 +21,6 @@
 
 int main(int argc, char *argv[])
 {
-
-    qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu-compositing");
     QtWebEngineQuick::initialize();
     qCDebug(KIRIFLUX_LOG) << "Kiriflux starting...";
     qCDebug(KIRIFLUX_LOG) << "QML2_IMPORT_PATH:" << qgetenv("QML2_IMPORT_PATH");
