@@ -207,11 +207,12 @@ Kirigami.Page {
     }
 
     function resolveImageUrl(rawOrScheme, baseUrl) {
-        let effBaseUrl = (baseUrl !== undefined) ? baseUrl : root.articleUrl;
+        let effBaseUrl = (baseUrl !== undefined && baseUrl !== null) ? String(baseUrl) : String(root.articleUrl || "");
         if (!rawOrScheme) return "";
-        let raw = rawOrScheme.startsWith("kiriflux-img:")
-            ? decodeURIComponent(rawOrScheme.slice("kiriflux-img:".length))
-            : rawOrScheme;
+        let rawStr = String(rawOrScheme);
+        let raw = rawStr.startsWith("kiriflux-img:")
+            ? decodeURIComponent(rawStr.slice("kiriflux-img:".length))
+            : rawStr;
         if (!raw) return "";
         if (/^https?:\/\/|^data:/i.test(raw)) {
             return raw;
