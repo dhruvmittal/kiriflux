@@ -298,13 +298,113 @@ Kirigami.Page {
         return url;
     }
 
+    function escapeHtml(str) {
+        return String(str || "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function extractAttr(attributes, name) {
+        if (!attributes) return "";
+        let re = new RegExp("(?:^|\\s)" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))", "i");
+        let m = attributes.match(re);
+        if (!m) return "";
+        return (m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : (m[3] || ""))).replace(/&amp;/gi, "&");
+    }
+
+    function extractYouTubeInfo(urlStr) {
+        if (!urlStr) return null;
+        let normalized = String(urlStr);
+        if (normalized.startsWith("//")) normalized = "https:" + normalized;
+        let m = normalized.match(/(?:youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?(?:[^#]*&)?v=)([A-Za-z0-9_-]{6,})/i);
+        if (!m) return null;
+        let videoId = m[1];
+        let startMatch = normalized.match(/[?&](?:start|t)=(\d+)/i);
+        let start = startMatch ? parseInt(startMatch[1], 10) : 0;
+        let embedQuery = "?autoplay=1&rel=0" + (start > 0 ? "&start=" + start : "");
+        let openQuery = start > 0 ? "&t=" + start : "";
+        return {
+            videoId: videoId,
+            thumbUrl: "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg",
+            embedUrl: "https://www.youtube-nocookie.com/embed/" + videoId + embedQuery,
+            openUrl: "https://www.youtube.com/watch?v=" + videoId + openQuery
+        };
+    }
+
+    function isKnownVideoEmbedUrl(urlStr) {
+        if (!urlStr) return false;
+        let u = String(urlStr);
+        return /(?:youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?|player\.vimeo\.com\/video\/|\/videos\/embed\/|dailymotion\.com\/embed\/video\/|player\.twitch\.tv|clips\.twitch\.tv\/embed|odysee\.com\/\$\/embed\/|rumble\.com\/embed\/|bitchute\.com\/embed\/)/i.test(u);
+    }
+
+    function extractHostname(urlStr) {
+        try {
+            return new URL(urlStr).hostname.replace(/^www\./i, "");
+        } catch (e) {
+            let m = String(urlStr || "").match(/^https?:\/\/(?:www\.)?([^\/:?#]+)/i);
+            return m ? m[1] : "";
+        }
+    }
+
+    function buildVideoCardHtml(payload, thumbUrl, labelText, maxWidth) {
+        let href = "kiriflux-video:" + encodeURIComponent(JSON.stringify(payload));
+        let cardWidth = Math.max(200, Math.min(maxWidth, 520));
+        let safeLabel = root.escapeHtml(labelText || i18n("Play Video"));
+        if (thumbUrl) {
+            let providerThumb = root.toProviderImageUrl(thumbUrl);
+            return `<table align="center" width="${cardWidth}" cellpadding="0" cellspacing="0" style="margin-top: 12px; margin-bottom: 12px; border: 1px solid #444; background-color: #181a1c;">`
+                + `<tr><td><a href="${href}"><img src="${providerThumb}" width="${cardWidth}"></a></td></tr>`
+                + `<tr><td style="padding: 8px 12px; background-color: #232629;"><a href="${href}" style="color: #eff0f1; text-decoration: none; font-weight: bold;">&#9654;&nbsp;&nbsp;${safeLabel}</a></td></tr>`
+                + `</table>`;
+        }
+        return `<table align="center" cellpadding="0" cellspacing="0" style="margin-top: 12px; margin-bottom: 12px; border: 1px solid #444; background-color: #232629;">`
+            + `<tr><td style="padding: 12px 18px;"><a href="${href}" style="color: #eff0f1; text-decoration: none; font-weight: bold;">&#9654;&nbsp;&nbsp;${safeLabel}</a></td></tr>`
+            + `</table>`;
+    }
+
+    function parseVideoLink(link) {
+        if (!link || !String(link).startsWith("kiriflux-video:")) return null;
+        try {
+            let raw = decodeURIComponent(String(link).slice("kiriflux-video:".length));
+            let parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object" && parsed.embedUrl) {
+                return parsed;
+            }
+        } catch (e) {
+            return null;
+        }
+        return null;
+    }
+
+    function handleReaderLink(link, baseUrl) {
+        let s = String(link || "");
+        if (s.startsWith("kiriflux-img:")) {
+            imageLightbox.imageSource = root.resolveImageUrl(s, baseUrl);
+            imageLightbox.open();
+        } else if (s.startsWith("kiriflux-video:")) {
+            let info = root.parseVideoLink(s);
+            if (info) {
+                videoLightbox.videoKind = info.kind || "iframe";
+                videoLightbox.embedUrl = info.embedUrl || "";
+                videoLightbox.openUrl = info.openUrl || info.embedUrl || "";
+                videoLightbox.videoTitle = info.title || "";
+                videoLightbox.open();
+            }
+        } else if (s) {
+            Qt.openUrlExternally(s);
+        }
+    }
+
     function formatReaderHtml(html, baseUrl, maxImgWidth) {
         if (!html) return "<p style='color:#888; text-align:center;'>Select an article to read.</p>";
         let effBaseUrl = (baseUrl !== undefined) ? baseUrl : root.articleUrl;
         let effMaxWidth = (maxImgWidth !== undefined && maxImgWidth > 0)
             ? Math.min(maxImgWidth, 520)
             : root.computeMaxImgWidth(root.width);
-        return html.replace(/<img([^>]*)>/gi, function(match, attributes) {
+        let result = html.replace(/<img([^>]*)>/gi, function(match, attributes) {
             let srcMatch = attributes.match(/(?:^|\s)src=["']([^"']+)["']/i);
             let widthMatch = attributes.match(/(?:^|\s)width=["']?(\d+)(?:px)?["']?/i);
             let heightMatch = attributes.match(/(?:^|\s)height=["']?(\d+)(?:px)?["']?/i);
@@ -330,6 +430,59 @@ Kirigami.Page {
             }
             return (origWidth > 0 && origWidth <= 64) ? imgTag : `<table align="center" style="margin-top: 12px; margin-bottom: 12px;"><tr><td>${imgTag}</td></tr></table>`;
         });
+
+        // Pass A: Convert video <iframe> embeds AFTER <img> pass so thumbnails are not wrapped in kiriflux-img:
+        result = result.replace(/<iframe([^>]*)>[\s\S]*?<\/iframe>|<iframe([^>]*)\/?>/gi, function(match, attrs1, attrs2) {
+            let attrs = attrs1 !== undefined ? attrs1 : (attrs2 || "");
+            let rawSrc = root.extractAttr(attrs, "src");
+            if (!rawSrc) return match;
+            let resolvedSrc = root.resolveImageUrl(rawSrc, effBaseUrl);
+            let title = root.extractAttr(attrs, "title");
+            let yt = root.extractYouTubeInfo(resolvedSrc);
+            if (yt) {
+                let label = title ? ("Play Video: " + title) : "Play YouTube Video";
+                return root.buildVideoCardHtml({
+                    kind: "iframe",
+                    embedUrl: yt.embedUrl,
+                    openUrl: yt.openUrl,
+                    title: title || "YouTube Video"
+                }, yt.thumbUrl, label, effMaxWidth);
+            }
+            if (root.isKnownVideoEmbedUrl(resolvedSrc)) {
+                let host = root.extractHostname(resolvedSrc);
+                let label = title ? ("Play Video: " + title) : (host ? ("Play Embedded Video (" + host + ")") : "Play Embedded Video");
+                return root.buildVideoCardHtml({
+                    kind: "iframe",
+                    embedUrl: resolvedSrc,
+                    openUrl: resolvedSrc,
+                    title: title || (host ? host : "Video")
+                }, "", label, effMaxWidth);
+            }
+            return match;
+        });
+
+        // Pass B: Convert HTML5 <video> elements
+        result = result.replace(/<video([^>]*)>([\s\S]*?)<\/video>/gi, function(match, attrs, body) {
+            let rawPoster = root.extractAttr(attrs, "poster");
+            let resolvedPoster = rawPoster ? root.resolveImageUrl(rawPoster, effBaseUrl) : "";
+            let rawSrc = root.extractAttr(attrs, "src");
+            if (!rawSrc && body) {
+                let sourceMatch = body.match(/<source([^>]*)>/i);
+                if (sourceMatch) {
+                    rawSrc = root.extractAttr(sourceMatch[1], "src");
+                }
+            }
+            if (!rawSrc) return match;
+            let resolvedVideoSrc = root.resolveImageUrl(rawSrc, effBaseUrl);
+            return root.buildVideoCardHtml({
+                kind: "html5",
+                embedUrl: resolvedVideoSrc,
+                openUrl: resolvedVideoSrc,
+                title: "Video"
+            }, resolvedPoster, "Play Video", effMaxWidth);
+        });
+
+        return result;
     }
 
     Timer {
@@ -458,11 +611,158 @@ Kirigami.Page {
         }
     }
 
+    QQC2.Popup {
+        id: videoLightbox
+        parent: QQC2.Overlay.overlay
+        anchors.centerIn: parent
+        width: parent ? parent.width : root.width
+        height: parent ? parent.height : root.height
+        modal: true
+        focus: true
+        padding: Kirigami.Units.largeSpacing * 2
+        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutside
+        property string videoKind: "iframe"
+        property string embedUrl: ""
+        property string openUrl: ""
+        property string videoTitle: ""
+
+        background: Rectangle {
+            color: Qt.rgba(0, 0, 0, 0.85)
+            MouseArea {
+                anchors.fill: parent
+                onClicked: videoLightbox.close()
+            }
+        }
+
+        contentItem: Item {
+            MouseArea {
+                anchors.fill: parent
+                onClicked: videoLightbox.close()
+            }
+
+            Rectangle {
+                id: videoFrame
+                width: Math.min(parent.width, 1120)
+                height: Math.min(parent.height, Math.round(width * 9 / 16) + 44)
+                anchors.centerIn: parent
+                color: "#111315"
+                radius: 8
+                clip: true
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {}
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 44
+                        color: "#1b1e20"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Kirigami.Units.largeSpacing
+                            anchors.rightMargin: Kirigami.Units.smallSpacing
+                            spacing: Kirigami.Units.smallSpacing
+
+                            QQC2.Label {
+                                text: videoLightbox.videoTitle || i18n("Video")
+                                color: "#eff0f1"
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+
+                            QQC2.ToolButton {
+                                text: i18n("Open in Browser")
+                                icon.name: "internet-services"
+                                visible: videoLightbox.openUrl !== ""
+                                onClicked: {
+                                    Qt.openUrlExternally(videoLightbox.openUrl);
+                                    videoLightbox.close();
+                                }
+                            }
+
+                            QQC2.ToolButton {
+                                icon.name: "window-close"
+                                QQC2.ToolTip.text: i18n("Close")
+                                QQC2.ToolTip.visible: hovered
+                                onClicked: videoLightbox.close()
+                            }
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        Loader {
+                            id: videoWebViewLoader
+                            anchors.fill: parent
+                            active: videoLightbox.opened && videoLightbox.embedUrl !== ""
+                            sourceComponent: Component {
+                                WebEngineView {
+                                    id: lightboxWebView
+                                    backgroundColor: "#000000"
+                                    settings.javascriptEnabled: true
+                                    settings.pluginsEnabled: false
+                                    settings.playbackRequiresUserGesture: false
+                                    settings.fullScreenSupportEnabled: true
+                                    url: (videoLightbox.videoKind === "iframe") ? videoLightbox.embedUrl : ""
+
+                                    Component.onCompleted: {
+                                        if (videoLightbox.videoKind === "html5") {
+                                            let src = root.escapeHtml(videoLightbox.embedUrl);
+                                            let html = "<!DOCTYPE html><html><head><style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;}video{width:100%;height:100%;background:#000;}</style></head><body>"
+                                                + "<video controls autoplay playsinline src=\"" + src + "\"></video>"
+                                                + "</body></html>";
+                                            loadHtml(html, videoLightbox.openUrl || videoLightbox.embedUrl);
+                                        }
+                                    }
+
+                                    onFullScreenRequested: (request) => request.accept()
+
+                                    onNavigationRequested: (request) => {
+                                        if (request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation) {
+                                            Qt.openUrlExternally(request.url);
+                                            request.action = WebEngineNavigationRequest.IgnoreRequest;
+                                        } else {
+                                            request.action = WebEngineNavigationRequest.AcceptRequest;
+                                        }
+                                    }
+
+                                    QQC2.BusyIndicator {
+                                        anchors.centerIn: parent
+                                        running: lightboxWebView.loading
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     QQC2.Menu {
         id: contextMenu
         property string linkUrl: ""
         property Item targetText: null
         readonly property bool isImageLink: linkUrl.startsWith("kiriflux-img:")
+        readonly property bool isVideoLink: linkUrl.startsWith("kiriflux-video:")
+        readonly property string resolvedContextUrl: {
+            if (isImageLink) {
+                return root.resolveImageUrl(linkUrl, contextMenu.targetText ? contextMenu.targetText.baseUrl : root.articleUrl);
+            }
+            if (isVideoLink) {
+                let info = root.parseVideoLink(linkUrl);
+                return info ? (info.openUrl || info.embedUrl || "") : "";
+            }
+            return linkUrl;
+        }
 
         QQC2.MenuItem {
             text: i18n("Copy")
@@ -472,19 +772,19 @@ Kirigami.Page {
         }
 
         QQC2.MenuItem {
-            text: contextMenu.isImageLink ? i18n("Copy Image Address") : i18n("Copy Link Address")
+            text: contextMenu.isImageLink ? i18n("Copy Image Address") : (contextMenu.isVideoLink ? i18n("Copy Video Address") : i18n("Copy Link Address"))
             icon.name: "edit-copy-url"
-            visible: contextMenu.linkUrl !== ""
-            onTriggered: root.copyToClipboard(contextMenu.isImageLink ? root.resolveImageUrl(contextMenu.linkUrl, contextMenu.targetText ? contextMenu.targetText.baseUrl : root.articleUrl) : contextMenu.linkUrl)
+            visible: contextMenu.resolvedContextUrl !== ""
+            onTriggered: root.copyToClipboard(contextMenu.resolvedContextUrl)
         }
         
-        QQC2.MenuSeparator { visible: contextMenu.linkUrl !== "" }
+        QQC2.MenuSeparator { visible: contextMenu.resolvedContextUrl !== "" }
         
         QQC2.MenuItem {
-            text: contextMenu.isImageLink ? i18n("Open Image in Browser") : i18n("Open Link in Browser")
+            text: contextMenu.isImageLink ? i18n("Open Image in Browser") : (contextMenu.isVideoLink ? i18n("Open Video in Browser") : i18n("Open Link in Browser"))
             icon.name: "internet-services"
-            visible: contextMenu.linkUrl !== ""
-            onTriggered: Qt.openUrlExternally(contextMenu.isImageLink ? root.resolveImageUrl(contextMenu.linkUrl, contextMenu.targetText ? contextMenu.targetText.baseUrl : root.articleUrl) : contextMenu.linkUrl)
+            visible: contextMenu.resolvedContextUrl !== ""
+            onTriggered: Qt.openUrlExternally(contextMenu.resolvedContextUrl)
         }
     }
 
@@ -553,12 +853,7 @@ Kirigami.Page {
                 font: settings.articleViewTextFont
                 text: root.formatReaderHtml(articleBlock.html, articleBlock.articleUrl, articleBlock.maxImgWidth)
                 onLinkActivated: (link) => {
-                    if (link.startsWith("kiriflux-img:")) {
-                        imageLightbox.imageSource = root.resolveImageUrl(link, articleBlock.articleUrl);
-                        imageLightbox.open();
-                    } else {
-                        Qt.openUrlExternally(link);
-                    }
+                    root.handleReaderLink(link, articleBlock.articleUrl);
                 }
             }
 
@@ -585,7 +880,7 @@ Kirigami.Page {
 
     Shortcut {
         sequence: "Space"
-        enabled: !imageLightbox.opened && root.visible
+        enabled: !imageLightbox.opened && !videoLightbox.opened && root.visible
         onActivated: {
             if (articleListModel.continuousFlow && continuousFlowLoader.item) {
                 let flow = continuousFlowLoader.item.listView;
@@ -610,7 +905,7 @@ Kirigami.Page {
 
     Shortcut {
         sequence: "Shift+Space"
-        enabled: !imageLightbox.opened && root.visible
+        enabled: !imageLightbox.opened && !videoLightbox.opened && root.visible
         onActivated: {
             if (articleListModel.continuousFlow && continuousFlowLoader.item) {
                 let flow = continuousFlowLoader.item.listView;
@@ -937,12 +1232,7 @@ Kirigami.Page {
                                         font: settings.articleViewTextFont
                                         text: root.formatReaderHtml(model.content || "", model.url || "", flowScroll.debouncedMaxImgWidth)
                                         onLinkActivated: (link) => {
-                                            if (link.startsWith("kiriflux-img:")) {
-                                                imageLightbox.imageSource = root.resolveImageUrl(link, model.url || "");
-                                                imageLightbox.open();
-                                            } else {
-                                                Qt.openUrlExternally(link);
-                                            }
+                                            root.handleReaderLink(link, model.url || "");
                                         }
                                     }
                                 }
