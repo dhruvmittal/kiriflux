@@ -65,10 +65,9 @@ Kirigami.Page {
             text: i18n("Mark Read")
             icon.name: "mail-mark-read"
             visible: articleListModel.count > 0
-            enabled: articleListModel.searchQuery.trim() === ""
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
             Kirigami.Action {
-                text: i18n("All Unread")
+                text: articleListModel.searchQuery.trim() !== "" ? i18n("All Matching Unread") : i18n("All Unread")
                 icon.name: "mail-mark-read"
                 onTriggered: articleListModel.markOlderThanDays(0)
             }

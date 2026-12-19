@@ -743,13 +743,26 @@ void ArticleListModelTest::testSearchQueryAndPaginationAndBulkGuard()
     }
     QCOMPARE(model.rowCount(), 12);
 
-    // markAllAsRead must be a no-op while searchQuery is active
-    model.markAllAsRead();
+    // markReadUpTo must be a no-op while searchQuery is active
+    model.markReadUpTo(5);
     QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 15);
 
-    // Clearing search restores all 15 and re-enables markAllAsRead
+    // markAllAsRead while searching marks ONLY the 12 matching articles (leaving 3 non-matching unread)
+    QSignalSpy bulkSpy(&model, &ArticleListModel::bulkMarkedRead);
+    model.markAllAsRead();
+    QCOMPARE(bulkSpy.count(), 1);
+    QCOMPARE(bulkSpy.at(0).at(0).toInt(), 12);
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 3);
+
+    // Undo restores the 12 matching articles back to unread
+    model.undoLastBulkMarkRead();
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 15);
+
+    // Clearing search restores all 15 and re-enables scroll-to-read + full-scope markAllAsRead
     model.setSearchQuery(QString());
     QCOMPARE(searchSpy.count(), 2);
+    model.markReadUpTo(2);
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 13);
     model.markAllAsRead();
     QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 0);
 

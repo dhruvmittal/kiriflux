@@ -335,7 +335,7 @@ Kirigami.ApplicationWindow {
 
     Shortcut {
         sequence: "Shift+A"
-        enabled: root.singleKeyShortcutsEnabled && articleListModel.searchQuery.trim() === ""
+        enabled: root.singleKeyShortcutsEnabled
         onActivated: articleListModel.markAllAsRead()
     }
 

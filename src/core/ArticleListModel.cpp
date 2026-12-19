@@ -204,6 +204,7 @@ void ArticleListModel::markArticlesAsReadByIds(const QList<qint64>& ids, bool re
 
 void ArticleListModel::markReadUpTo(int endIndex)
 {
+    if (!m_searchQuery.trimmed().isEmpty()) return;
     const int limit = qMin(endIndex, static_cast<int>(m_articles.size()));
     if (limit <= 0) return;
 
@@ -288,10 +289,9 @@ void ArticleListModel::markAllAsRead()
 
 void ArticleListModel::markOlderThanDays(int days)
 {
-    if (!m_searchQuery.trimmed().isEmpty()) return;
     const bool starredOnly = (m_filterMode == QLatin1String("starred"));
     const QDateTime cutoff = (days > 0) ? QDateTime::currentDateTimeUtc().addDays(-days) : QDateTime();
-    const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(m_currentFeedId, m_currentCategoryId, starredOnly, cutoff);
+    const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(m_currentFeedId, m_currentCategoryId, starredOnly, cutoff, m_searchQuery);
 
     QSet<qint64> unreadSet(dbUnreadIds.begin(), dbUnreadIds.end());
     for (const auto& a : m_articles) {

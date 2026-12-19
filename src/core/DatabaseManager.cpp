@@ -968,15 +968,21 @@ int DatabaseManager::countArticles(qint64 feedId, qint64 categoryId, ArticleStat
     return 0;
 }
 
-QList<qint64> DatabaseManager::getUnreadArticleIds(qint64 feedId, qint64 categoryId, bool filterStarred, const QDateTime& olderThanUtc) const
+QList<qint64> DatabaseManager::getUnreadArticleIds(qint64 feedId, qint64 categoryId, bool filterStarred, const QDateTime& olderThanUtc, const QString& searchQuery) const
 {
     QList<qint64> ids;
     QSqlQuery query(getDb());
+    const QString ftsQuery = buildFtsQuery(searchQuery);
     QString sql = QStringLiteral(
         "SELECT a.id FROM articles a "
-        "LEFT JOIN feeds f ON a.feed_id = f.id "
-        "WHERE 1=1 ");
+        "LEFT JOIN feeds f ON a.feed_id = f.id ");
     QList<QVariant> binds;
+    if (!ftsQuery.isEmpty()) {
+        sql += QStringLiteral("INNER JOIN articles_fts ON articles_fts.rowid = a.id WHERE 1=1 AND articles_fts MATCH ? ");
+        binds.append(ftsQuery);
+    } else {
+        sql += QStringLiteral("WHERE 1=1 ");
+    }
     appendArticleFilter(sql, binds, feedId, categoryId, ArticleStatus::Unread, filterStarred);
     if (olderThanUtc.isValid()) {
         sql += QStringLiteral("AND a.published_at IS NOT NULL AND a.published_at != '' AND a.published_at < ? ");
