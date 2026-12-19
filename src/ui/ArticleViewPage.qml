@@ -322,7 +322,7 @@ Kirigami.Page {
         if (!urlStr) return null;
         let normalized = String(urlStr);
         if (normalized.startsWith("//")) normalized = "https:" + normalized;
-        let m = normalized.match(/(?:youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?(?:[^#]*&)?v=)([A-Za-z0-9_-]{6,})/i);
+        let m = normalized.match(/(?:youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtube\.com\/shorts\/|youtu\.be\/|youtube\.com\/watch\?(?:[^#]*&)?v=)([A-Za-z0-9_-]{6,})/i);
         if (!m) return null;
         let videoId = m[1];
         let startMatch = normalized.match(/[?&](?:start|t)=(\d+)/i);
@@ -335,6 +335,15 @@ Kirigami.Page {
             embedUrl: "https://www.youtube-nocookie.com/embed/" + videoId + embedQuery,
             openUrl: "https://www.youtube.com/watch?v=" + videoId + openQuery
         };
+    }
+
+    function extractYouTubeIdFromThumbUrl(urlStr) {
+        if (!urlStr) return "";
+        let u = String(urlStr);
+        let m = u.match(/(?:(?:i|img)\.ytimg\.com\/vi(?:_webp)?\/|img\.youtube\.com\/vi\/)([A-Za-z0-9_-]{11})\//i);
+        if (m) return m[1];
+        let m2 = u.match(/\/youtube\/([A-Za-z0-9_-]{11})\.(?:jpe?g|png|webp)(?:\?|$)/i);
+        return m2 ? m2[1] : "";
     }
 
     function isKnownVideoEmbedUrl(urlStr) {
@@ -397,7 +406,16 @@ Kirigami.Page {
                 videoLightbox.open();
             }
         } else if (s) {
-            Qt.openUrlExternally(s);
+            let yt = root.extractYouTubeInfo(s);
+            if (yt) {
+                videoLightbox.videoKind = "iframe";
+                videoLightbox.embedUrl = yt.embedUrl;
+                videoLightbox.openUrl = yt.openUrl;
+                videoLightbox.videoTitle = i18n("YouTube Video");
+                videoLightbox.open();
+            } else {
+                Qt.openUrlExternally(s);
+            }
         }
     }
 
@@ -407,7 +425,53 @@ Kirigami.Page {
         let effMaxWidth = (maxImgWidth !== undefined && maxImgWidth > 0)
             ? Math.min(maxImgWidth, 520)
             : root.computeMaxImgWidth(root.width);
-        let result = html.replace(/<img([^>]*)>/gi, function(match, attributes) {
+        let videoCards = [];
+        let stashVideoCard = function(cardHtml) {
+            let token = `<!--KIRIFLUX_VIDEO_CARD_${videoCards.length}-->`;
+            videoCards.push(cardHtml);
+            return token;
+        };
+
+        // Pass 1 (pre-<img>): Promote linked YouTube thumbnails (<a href="...youtube..."><img ...></a>)
+        let result = html.replace(/<a([^>]*)>\s*<img([^>]*)>\s*<\/a>/gi, function(match, aAttrs, imgAttrs) {
+            let rawHref = root.extractAttr(aAttrs, "href");
+            if (!rawHref) return match;
+            let resolvedHref = root.resolveImageUrl(rawHref, effBaseUrl);
+            let yt = root.extractYouTubeInfo(resolvedHref);
+            if (!yt) return match;
+            let rawImgSrc = root.extractAttr(imgAttrs, "src");
+            let resolvedImgSrc = rawImgSrc ? root.resolveImageUrl(rawImgSrc, effBaseUrl) : yt.thumbUrl;
+            let title = root.extractAttr(aAttrs, "title") || root.extractAttr(imgAttrs, "alt") || "";
+            let label = title ? ("Play Video: " + title) : "Play YouTube Video";
+            return stashVideoCard(root.buildVideoCardHtml({
+                kind: "iframe",
+                embedUrl: yt.embedUrl,
+                openUrl: yt.openUrl,
+                title: title || "YouTube Video"
+            }, resolvedImgSrc, label, effMaxWidth));
+        });
+
+        // Pass 2 (pre-<img>): Promote standalone YouTube preview images (and optional GDPR consent boilerplate)
+        result = result.replace(/<img([^>]*)>(?:\s*<p>\s*<strong>\s*Load this video from YouTube\?\s*<\/strong>\s*<\/p>\s*<p>[^<]*cookies[^<]*<\/p>\s*<p>[\s\S]*?<\/p>)?/gi, function(match, imgAttrs) {
+            let rawSrc = root.extractAttr(imgAttrs, "src");
+            if (!rawSrc) return match;
+            let resolvedSrc = root.resolveImageUrl(rawSrc, effBaseUrl);
+            let vidId = root.extractYouTubeIdFromThumbUrl(resolvedSrc);
+            if (!vidId) return match;
+            let yt = root.extractYouTubeInfo("https://www.youtube.com/watch?v=" + vidId);
+            if (!yt) return match;
+            let alt = root.extractAttr(imgAttrs, "alt");
+            let cleanTitle = (alt && !/^youtube video preview$/i.test(alt.trim())) ? alt.trim() : "";
+            let label = cleanTitle ? ("Play Video: " + cleanTitle) : "Play YouTube Video";
+            return stashVideoCard(root.buildVideoCardHtml({
+                kind: "iframe",
+                embedUrl: yt.embedUrl,
+                openUrl: yt.openUrl,
+                title: cleanTitle || "YouTube Video"
+            }, resolvedSrc || yt.thumbUrl, label, effMaxWidth));
+        });
+
+        result = result.replace(/<img([^>]*)>/gi, function(match, attributes) {
             let srcMatch = attributes.match(/(?:^|\s)src=["']([^"']+)["']/i);
             let widthMatch = attributes.match(/(?:^|\s)width=["']?(\d+)(?:px)?["']?/i);
             let heightMatch = attributes.match(/(?:^|\s)height=["']?(\d+)(?:px)?["']?/i);
@@ -492,6 +556,11 @@ Kirigami.Page {
                 title: "Video"
             }, resolvedPoster, "Play Video", effMaxWidth);
         });
+
+        // Restore placeholder-protected video cards promoted before the generic <img> pass
+        for (let i = 0; i < videoCards.length; ++i) {
+            result = result.replace(`<!--KIRIFLUX_VIDEO_CARD_${i}-->`, function() { return videoCards[i]; });
+        }
 
         return result;
     }
