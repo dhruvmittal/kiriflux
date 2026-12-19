@@ -12,6 +12,7 @@ class ArticleListModel : public QAbstractListModel
     Q_PROPERTY(qint64 currentFeedId READ currentFeedId WRITE setCurrentFeedId NOTIFY currentFeedIdChanged)
     Q_PROPERTY(qint64 currentCategoryId READ currentCategoryId WRITE setCurrentCategoryId NOTIFY currentCategoryIdChanged)
     Q_PROPERTY(QString filterMode READ filterMode WRITE setFilterMode NOTIFY filterChanged)
+    Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentNameChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(bool continuousFlow READ continuousFlow NOTIFY continuousFlowChanged)
@@ -52,6 +53,9 @@ public:
     QString filterMode() const { return m_filterMode; }
     void setFilterMode(const QString &mode);
 
+    QString searchQuery() const { return m_searchQuery; }
+    void setSearchQuery(const QString &query);
+
     QString currentName() const;
     bool continuousFlow() const;
 
@@ -75,6 +79,7 @@ signals:
     void currentFeedIdChanged();
     void currentCategoryIdChanged();
     void filterChanged();
+    void searchQueryChanged();
     void currentNameChanged();
     void countChanged();
     void continuousFlowChanged();
@@ -85,5 +90,6 @@ private:
     qint64 m_currentFeedId = -1; // -1 for "All Articles"
     qint64 m_currentCategoryId = -1;
     QString m_filterMode = QStringLiteral("all"); // "all", "unread", or "starred"
+    QString m_searchQuery;
     int m_totalAvailableCount = 0;
 };

@@ -130,7 +130,7 @@ void ArticleListModel::fetchMore(const QModelIndex &parent)
     decodeFilterMode(m_filterMode, status, starred);
 
     QList<Article> moreArticles = DatabaseManager::instance().getArticles(
-        m_currentFeedId, m_currentCategoryId, status, starred, batchSize, offset);
+        m_currentFeedId, m_currentCategoryId, status, starred, batchSize, offset, m_searchQuery);
 
     if (moreArticles.isEmpty()) return;
 
@@ -226,6 +226,14 @@ void ArticleListModel::setFilterMode(const QString &mode)
     emit filterChanged();
 }
 
+void ArticleListModel::setSearchQuery(const QString &query)
+{
+    if (m_searchQuery == query) return;
+    m_searchQuery = query;
+    refresh(true);
+    emit searchQueryChanged();
+}
+
 QString ArticleListModel::currentName() const
 {
     if (m_currentFeedId != -1) {
@@ -270,6 +278,7 @@ void ArticleListModel::toggleContinuousFlow()
 
 void ArticleListModel::markAllAsRead()
 {
+    if (!m_searchQuery.trimmed().isEmpty()) return;
     const bool starredOnly = (m_filterMode == QLatin1String("starred"));
     const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(m_currentFeedId, m_currentCategoryId, starredOnly);
 
@@ -400,12 +409,12 @@ void ArticleListModel::refresh(bool forceReset)
     
     if (lazy) {
         limit = (forceReset || m_articles.isEmpty()) ? batchSize : (m_articles.size() + batchSize);
-        m_totalAvailableCount = DatabaseManager::instance().countArticles(m_currentFeedId, m_currentCategoryId, status, starred);
+        m_totalAvailableCount = DatabaseManager::instance().countArticles(m_currentFeedId, m_currentCategoryId, status, starred, m_searchQuery);
     } else {
         m_totalAvailableCount = -1;
     }
 
-    QList<Article> newArticles = DatabaseManager::instance().getArticles(m_currentFeedId, m_currentCategoryId, status, starred, limit, 0);
+    QList<Article> newArticles = DatabaseManager::instance().getArticles(m_currentFeedId, m_currentCategoryId, status, starred, limit, 0, m_searchQuery);
 
     if (forceReset || m_articles.isEmpty()) {
         beginResetModel();

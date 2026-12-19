@@ -26,6 +26,7 @@ private slots:
     void testSaveArticlesGuardsAndSkipNewRead();
     void testOrphanSafePruning();
     void testReconciliationAndUnreadCounts();
+    void testFts5SearchAndSync();
 };
 
 void DatabaseManagerTest::initTestCase()
@@ -47,15 +48,15 @@ void DatabaseManagerTest::testInit()
     QSqlQuery query(db);
     QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
     QVERIFY(query.next());
-    QCOMPARE(query.value(0).toInt(), 3);
+    QCOMPARE(query.value(0).toInt(), 4);
 
     QVERIFY(query.exec(QStringLiteral(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sync_state', 'pending_actions')")));
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sync_state', 'pending_actions', 'articles_fts')")));
     int tableCount = 0;
     while (query.next()) {
         ++tableCount;
     }
-    QCOMPARE(tableCount, 2);
+    QCOMPARE(tableCount, 3);
 }
 
 void DatabaseManagerTest::testV2ToV3Migration()
@@ -91,7 +92,7 @@ void DatabaseManagerTest::testV2ToV3Migration()
     QSqlQuery query(QSqlDatabase::database(QStringLiteral("kiriflux_main")));
     QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
     QVERIFY(query.next());
-    QCOMPARE(query.value(0).toInt(), 3);
+    QCOMPARE(query.value(0).toInt(), 4);
 
     // Existing data preserved
     QCOMPARE(DatabaseManager::instance().getCategoryTitle(1), QStringLiteral("LegacyCat"));
@@ -618,6 +619,66 @@ void DatabaseManagerTest::testReconciliationAndUnreadCounts()
 
     // No-op starred reconcile returns false
     QVERIFY(!DatabaseManager::instance().reconcileStarredIds({1}));
+}
+
+void DatabaseManagerTest::testFts5SearchAndSync()
+{
+    DatabaseManager::instance().clearAllData();
+
+    Feed f1{101, QStringLiteral("Linux Feed"), {}, {}, 1, 0, 0, false};
+    DatabaseManager::instance().saveFeeds({f1});
+
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    Article a1;
+    a1.id = 1;
+    a1.feedId = 101;
+    a1.title = QStringLiteral("Wayland Explicit Sync on Radeon");
+    a1.author = QStringLiteral("Liam Squires");
+    a1.content = QStringLiteral("<div class=\"wrap\"><p>Native <a href=\"https://secreturltoken.example\">compositing</a> with GLIBC_2.43 and C++20.</p></div>");
+    a1.url = QStringLiteral("https://onlyinurltoken.example/post");
+    a1.publishedAt = now;
+    a1.status = ArticleStatus::Unread;
+
+    Article a2;
+    a2.id = 2;
+    a2.feedId = 101;
+    a2.title = QStringLiteral("Old Read Article");
+    a2.author = QStringLiteral("Jane Doe");
+    a2.content = QStringLiteral("<p>Kernel scheduler benchmarks and frame pacing.</p>");
+    a2.url = QStringLiteral("https://example.com/2");
+    a2.publishedAt = now.addDays(-30);
+    a2.status = ArticleStatus::Read;
+
+    QVERIFY(DatabaseManager::instance().saveArticles({a1, a2}));
+
+    // Title, author, stripped content, and prefix matching
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("wayl")), 1);
+    QCOMPARE(DatabaseManager::instance().getArticles(-1, -1, ArticleStatus::All, false, -1, 0, QStringLiteral("Liam")).first().id, qint64(1));
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("compositing")), 1);
+
+    // Must NOT match raw HTML tags/attributes or URL-only tokens
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("href")), 0);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("wrap")), 0);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("onlyinurltoken")), 0);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("secreturltoken")), 0);
+
+    // Safe quoting of punctuation / unmatched quotes
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("GLIBC_2.43")), 1);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("\"wayl")), 1);
+
+    // Updating article content refreshes FTS5 index
+    DatabaseManager::instance().updateArticleContent(1, QStringLiteral("<p>Brand new zephyr keyword inside body.</p>"));
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("compositing")), 0);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("zephyr")), 1);
+
+    // Purging old read articles removes them from FTS5 index
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("scheduler")), 1);
+    DatabaseManager::instance().purgeOldReadArticles(7);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("scheduler")), 0);
+
+    // Clear all wipes FTS5 cleanly
+    DatabaseManager::instance().clearAllData();
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("zephyr")), 0);
 }
 
 QTEST_GUILESS_MAIN(DatabaseManagerTest)

@@ -34,6 +34,7 @@ private slots:
     void testSyncEngineInjection();
     void testContinuousFlowInheritanceAndPruning();
     void testContinuousFlowPrunedAndLoadRevert();
+    void testSearchQueryAndPaginationAndBulkGuard();
 
 private:
     void seedData();
@@ -699,6 +700,58 @@ void ArticleListModelTest::testContinuousFlowPrunedAndLoadRevert()
     // Reset scopes
     Settings::self()->setContinuousFlowScopes({});
     Settings::self()->save();
+}
+
+void ArticleListModelTest::testSearchQueryAndPaginationAndBulkGuard()
+{
+    DatabaseManager::instance().clearAllData();
+    Feed f1{1, QStringLiteral("Tech"), {}, {}, 1, 0};
+    DatabaseManager::instance().saveFeeds({f1});
+
+    QList<Article> batch;
+    const QDateTime base = QDateTime::currentDateTimeUtc();
+    for (int i = 1; i <= 15; ++i) {
+        Article a;
+        a.id = i;
+        a.feedId = 1;
+        a.title = (i <= 12) ? QStringLiteral("Kiriflux Release %1").arg(i) : QStringLiteral("Other Post %1").arg(i);
+        a.author = QStringLiteral("Tester");
+        a.content = QStringLiteral("<p>Searchable body text %1</p>").arg(i);
+        a.status = ArticleStatus::Unread;
+        a.publishedAt = base.addSecs(i);
+        batch.append(a);
+    }
+    DatabaseManager::instance().saveArticles(batch);
+
+    Settings::self()->setLazyLoadingEnabled(true);
+    Settings::self()->setLazyLoadingBatchSize(10);
+
+    ArticleListModel model;
+    model.setFilterMode(QStringLiteral("all"));
+    QCOMPARE(model.rowCount(), 10);
+
+    QSignalSpy searchSpy(&model, &ArticleListModel::searchQueryChanged);
+    model.setSearchQuery(QStringLiteral("kirifl"));
+    QCOMPARE(searchSpy.count(), 1);
+    QCOMPARE(model.rowCount(), 10); // first lazy page of 12 matching
+
+    // fetchMore must keep searchQuery active (should stop at 12, not 15)
+    while (model.canFetchMore(QModelIndex())) {
+        model.fetchMore(QModelIndex());
+    }
+    QCOMPARE(model.rowCount(), 12);
+
+    // markAllAsRead must be a no-op while searchQuery is active
+    model.markAllAsRead();
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 15);
+
+    // Clearing search restores all 15 and re-enables markAllAsRead
+    model.setSearchQuery(QString());
+    QCOMPARE(searchSpy.count(), 2);
+    model.markAllAsRead();
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 0);
+
+    Settings::self()->setLazyLoadingEnabled(false);
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

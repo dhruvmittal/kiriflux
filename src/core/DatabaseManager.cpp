@@ -9,11 +9,56 @@
 #include <QSqlQuery>
 #include <QDebug>
 #include <QDateTime>
+#include <QRegularExpression>
 #include <algorithm>
 #include "KirifluxLogging.h"
 
 static const QString kConnectionName = QStringLiteral("kiriflux_main");
 static constexpr int kSqlBatchSize = 500;
+
+static QString stripHtmlForFts(const QString& html)
+{
+    if (html.isEmpty()) {
+        return {};
+    }
+    static const QRegularExpression scriptStyleRe(
+        QStringLiteral("<(script|style)[^>]*>.*?</\\1>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression tagRe(QStringLiteral("<[^>]*>"));
+    static const QRegularExpression whitespaceRe(QStringLiteral("\\s+"));
+
+    QString out = html;
+    out.replace(scriptStyleRe, QStringLiteral(" "));
+    out.replace(tagRe, QStringLiteral(" "));
+    out.replace(QLatin1String("&amp;"), QLatin1String("&"));
+    out.replace(QLatin1String("&lt;"), QLatin1String("<"));
+    out.replace(QLatin1String("&gt;"), QLatin1String(">"));
+    out.replace(QLatin1String("&quot;"), QLatin1String("\""));
+    out.replace(QLatin1String("&#39;"), QLatin1String("'"));
+    out.replace(QLatin1String("&nbsp;"), QLatin1String(" "));
+    out.replace(whitespaceRe, QStringLiteral(" "));
+    return out.trimmed();
+}
+
+static QString buildFtsQuery(const QString& rawQuery)
+{
+    const QString trimmed = rawQuery.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    static const QRegularExpression splitRe(QStringLiteral("\\s+"));
+    const QStringList tokens = trimmed.split(splitRe, Qt::SkipEmptyParts);
+    QStringList ftsTerms;
+    ftsTerms.reserve(tokens.size());
+    for (QString tok : tokens) {
+        tok.remove(QLatin1Char('"'));
+        if (tok.isEmpty()) {
+            continue;
+        }
+        ftsTerms.append(QLatin1Char('"') + tok + QLatin1String("\"*"));
+    }
+    return ftsTerms.join(QLatin1Char(' '));
+}
 
 static bool deleteIdsInBatches(QSqlDatabase& db, const QString& tableName, const QString& idColumn, const QList<qint64>& ids)
 {
@@ -241,6 +286,57 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
         }
     }
 
+    if (schemaVersion < 4) {
+        if (!db.transaction()) {
+            qWarning() << "Failed to start schema v4 migration transaction:" << db.lastError().text();
+            return false;
+        }
+        bool v4Ok = true;
+        if (!query.exec(QStringLiteral(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5("
+                "title, author, content, "
+                "tokenize='unicode61 remove_diacritics 2'"
+                ")"))) {
+            qWarning() << "Failed to create articles_fts virtual table:" << query.lastError().text();
+            v4Ok = false;
+        }
+        if (v4Ok) {
+            QSqlQuery selectArticles(db);
+            QSqlQuery insertFts(db);
+            insertFts.prepare(QStringLiteral(
+                "INSERT OR REPLACE INTO articles_fts (rowid, title, author, content) VALUES (?, ?, ?, ?)"));
+            if (!selectArticles.exec(QStringLiteral("SELECT id, title, author, content FROM articles"))) {
+                qWarning() << "Failed to backfill articles_fts:" << selectArticles.lastError().text();
+                v4Ok = false;
+            } else {
+                while (selectArticles.next()) {
+                    insertFts.bindValue(0, selectArticles.value(0));
+                    insertFts.bindValue(1, selectArticles.value(1));
+                    insertFts.bindValue(2, selectArticles.value(2));
+                    insertFts.bindValue(3, stripHtmlForFts(selectArticles.value(3).toString()));
+                    if (!insertFts.exec()) {
+                        qWarning() << "Failed to insert row into articles_fts:" << insertFts.lastError().text();
+                        v4Ok = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if (v4Ok && !query.exec(QStringLiteral("PRAGMA user_version = 4"))) {
+            qWarning() << "Failed to set PRAGMA user_version = 4:" << query.lastError().text();
+            v4Ok = false;
+        }
+        if (v4Ok) {
+            if (!db.commit()) {
+                qWarning() << "Failed to commit schema v4 migration:" << db.lastError().text();
+                return false;
+            }
+        } else {
+            db.rollback();
+            return false;
+        }
+    }
+
     // Add index for faster sorting by time
     if (!query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_articles_published_at ON articles(published_at DESC)"))) {
         qWarning() << "Failed to create articles index:" << query.lastError().text();
@@ -357,6 +453,14 @@ void DatabaseManager::saveFeeds(const QList<Feed>& feeds, bool pruneMissing)
             if (!orphanArticles.exec(QStringLiteral(
                     "DELETE FROM articles WHERE feed_id > 0 AND feed_id NOT IN (SELECT id FROM feeds)"))) {
                 qWarning() << "Failed to delete orphaned articles:" << orphanArticles.lastError().text();
+                allOk = false;
+            }
+        }
+        if (allOk) {
+            QSqlQuery orphanFts(db);
+            if (!orphanFts.exec(QStringLiteral(
+                    "DELETE FROM articles_fts WHERE rowid NOT IN (SELECT id FROM articles)"))) {
+                qWarning() << "Failed to prune orphaned articles_fts rows:" << orphanFts.lastError().text();
                 allOk = false;
             }
         }
@@ -586,8 +690,14 @@ bool DatabaseManager::saveArticles(const QList<Article>& articles, bool skipNewR
         }
         if (delWelcome.numRowsAffected() > 0) {
             anyChanged = true;
+            QSqlQuery delWelcomeFts(db);
+            delWelcomeFts.exec(QStringLiteral("DELETE FROM articles_fts WHERE rowid <= 0"));
         }
     }
+
+    QSqlQuery ftsUpsertQuery(db);
+    ftsUpsertQuery.prepare(QStringLiteral(
+        "INSERT OR REPLACE INTO articles_fts (rowid, title, author, content) VALUES (?, ?, ?, ?)"));
 
     QSqlQuery upsertQuery(db);
     upsertQuery.prepare(QStringLiteral(
@@ -690,6 +800,15 @@ bool DatabaseManager::saveArticles(const QList<Article>& articles, bool skipNewR
             }
             if (updateOnlyQuery.numRowsAffected() > 0) {
                 anyChanged = true;
+                ftsUpsertQuery.bindValue(0, article.id);
+                ftsUpsertQuery.bindValue(1, article.title);
+                ftsUpsertQuery.bindValue(2, article.author);
+                ftsUpsertQuery.bindValue(3, stripHtmlForFts(article.content));
+                if (!ftsUpsertQuery.exec()) {
+                    qWarning() << "Failed to update articles_fts:" << ftsUpsertQuery.lastError().text();
+                    allOk = false;
+                    break;
+                }
             }
         } else {
             upsertQuery.bindValue(0, article.id);
@@ -708,6 +827,15 @@ bool DatabaseManager::saveArticles(const QList<Article>& articles, bool skipNewR
             }
             if (upsertQuery.numRowsAffected() > 0) {
                 anyChanged = true;
+                ftsUpsertQuery.bindValue(0, article.id);
+                ftsUpsertQuery.bindValue(1, article.title);
+                ftsUpsertQuery.bindValue(2, article.author);
+                ftsUpsertQuery.bindValue(3, stripHtmlForFts(article.content));
+                if (!ftsUpsertQuery.exec()) {
+                    qWarning() << "Failed to upsert articles_fts:" << ftsUpsertQuery.lastError().text();
+                    allOk = false;
+                    break;
+                }
             }
         }
     }
@@ -772,10 +900,11 @@ static void appendArticleFilter(QString& sql, QList<QVariant>& binds, qint64 fee
     }
 }
 
-QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, int limit, int offset) const
+QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, int limit, int offset, const QString& searchQuery) const
 {
     QList<Article> articles;
     QSqlQuery query(getDb());
+    const QString ftsQuery = buildFtsQuery(searchQuery);
     
     QString sql = QStringLiteral(
         "SELECT a.id, a.feed_id, a.title, a.author, a.content, a.url, a.published_at, a.status, a.starred, "
@@ -783,10 +912,15 @@ QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, Ar
         "COALESCE(f.icon_id, 0) as feed_icon_id, "
         "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon "
         "FROM articles a "
-        "LEFT JOIN feeds f ON a.feed_id = f.id "
-        "WHERE 1=1 ");
+        "LEFT JOIN feeds f ON a.feed_id = f.id ");
     
     QList<QVariant> binds;
+    if (!ftsQuery.isEmpty()) {
+        sql += QStringLiteral("INNER JOIN articles_fts ON articles_fts.rowid = a.id WHERE 1=1 AND articles_fts MATCH ? ");
+        binds.append(ftsQuery);
+    } else {
+        sql += QStringLiteral("WHERE 1=1 ");
+    }
     appendArticleFilter(sql, binds, feedId, categoryId, filterStatus, filterStarred);
     sql += QStringLiteral("ORDER BY a.published_at DESC, a.id DESC ");
 
@@ -808,14 +942,20 @@ QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, Ar
     return articles;
 }
 
-int DatabaseManager::countArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred) const
+int DatabaseManager::countArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, const QString& searchQuery) const
 {
     QSqlQuery query(getDb());
+    const QString ftsQuery = buildFtsQuery(searchQuery);
     QString sql = QStringLiteral(
         "SELECT COUNT(*) FROM articles a "
-        "LEFT JOIN feeds f ON a.feed_id = f.id "
-        "WHERE 1=1 ");
+        "LEFT JOIN feeds f ON a.feed_id = f.id ");
     QList<QVariant> binds;
+    if (!ftsQuery.isEmpty()) {
+        sql += QStringLiteral("INNER JOIN articles_fts ON articles_fts.rowid = a.id WHERE 1=1 AND articles_fts MATCH ? ");
+        binds.append(ftsQuery);
+    } else {
+        sql += QStringLiteral("WHERE 1=1 ");
+    }
     appendArticleFilter(sql, binds, feedId, categoryId, filterStatus, filterStarred);
 
     query.prepare(sql);
@@ -1021,6 +1161,7 @@ void DatabaseManager::clearAllData()
     if (!db.transaction()) return;
     QSqlQuery query(db);
     if (!query.exec(QStringLiteral("DELETE FROM articles"))) qWarning() << "Clear articles failed:" << query.lastError().text();
+    if (!query.exec(QStringLiteral("DELETE FROM articles_fts"))) qWarning() << "Clear articles_fts failed:" << query.lastError().text();
     if (!query.exec(QStringLiteral("DELETE FROM feeds"))) qWarning() << "Clear feeds failed:" << query.lastError().text();
     if (!query.exec(QStringLiteral("DELETE FROM categories"))) qWarning() << "Clear categories failed:" << query.lastError().text();
     if (!query.exec(QStringLiteral("DELETE FROM sync_state"))) qWarning() << "Clear sync_state failed:" << query.lastError().text();
@@ -1134,12 +1275,39 @@ void DatabaseManager::toggleStar(qint64 articleId, bool starred, bool enqueuePen
 
 void DatabaseManager::updateArticleContent(qint64 articleId, const QString& content)
 {
-    QSqlQuery query(getDb());
+    QSqlDatabase db = getDb();
+    QSqlQuery query(db);
     query.prepare(QStringLiteral("UPDATE articles SET content = ? WHERE id = ?"));
     query.addBindValue(content);
     query.addBindValue(articleId);
     if (!query.exec()) {
         qCWarning(KIRIFLUX_DB) << "Failed to update content:" << query.lastError().text();
+        return;
+    }
+
+    const QString stripped = stripHtmlForFts(content);
+    QSqlQuery ftsUpdate(db);
+    ftsUpdate.prepare(QStringLiteral("UPDATE articles_fts SET content = ? WHERE rowid = ?"));
+    ftsUpdate.addBindValue(stripped);
+    ftsUpdate.addBindValue(articleId);
+    if (!ftsUpdate.exec()) {
+        qCWarning(KIRIFLUX_DB) << "Failed to update articles_fts content:" << ftsUpdate.lastError().text();
+        return;
+    }
+    if (ftsUpdate.numRowsAffected() == 0) {
+        QSqlQuery meta(db);
+        meta.prepare(QStringLiteral("SELECT title, author FROM articles WHERE id = ?"));
+        meta.addBindValue(articleId);
+        if (meta.exec() && meta.next()) {
+            QSqlQuery ftsInsert(db);
+            ftsInsert.prepare(QStringLiteral(
+                "INSERT OR REPLACE INTO articles_fts (rowid, title, author, content) VALUES (?, ?, ?, ?)"));
+            ftsInsert.addBindValue(articleId);
+            ftsInsert.addBindValue(meta.value(0));
+            ftsInsert.addBindValue(meta.value(1));
+            ftsInsert.addBindValue(stripped);
+            ftsInsert.exec();
+        }
     }
 }
 
@@ -1147,7 +1315,8 @@ void DatabaseManager::purgeOldReadArticles(int days)
 {
     QDateTime cutoff = QDateTime::currentDateTimeUtc().addDays(-days);
     
-    QSqlQuery query(getDb());
+    QSqlDatabase db = getDb();
+    QSqlQuery query(db);
     query.prepare(QStringLiteral(
         "DELETE FROM articles "
         "WHERE status = ? "
@@ -1162,6 +1331,8 @@ void DatabaseManager::purgeOldReadArticles(int days)
     } else {
         int purged = query.numRowsAffected();
         if (purged > 0) {
+            QSqlQuery purgeFts(db);
+            purgeFts.exec(QStringLiteral("DELETE FROM articles_fts WHERE rowid NOT IN (SELECT id FROM articles)"));
             qCDebug(KIRIFLUX_DB) << "Purged" << purged << "old read articles.";
         }
     }

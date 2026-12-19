@@ -22,6 +22,16 @@ Kirigami.ApplicationWindow {
         id: settingsDialog
     }
 
+    ShortcutsDialog {
+        id: shortcutsDialog
+    }
+
+    readonly property bool singleKeyShortcutsEnabled: !settingsDialog.opened
+        && !aboutDialog.opened
+        && !shortcutsDialog.opened
+        && !articleViewPageInstance.lightboxOpen
+        && !(activeFocusItem && ("readOnly" in activeFocusItem ? !activeFocusItem["readOnly"] : (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)))
+
     QQC2.Dialog {
         id: aboutDialog
         title: i18n("About Kiriflux")
@@ -199,6 +209,11 @@ Kirigami.ApplicationWindow {
         Platform.Menu {
             title: i18n("&Help")
             Platform.MenuItem {
+                text: i18n("&Keyboard Shortcuts…")
+                icon.name: "configure-shortcuts"
+                onTriggered: shortcutsDialog.open()
+            }
+            Platform.MenuItem {
                 text: i18n("&About Kiriflux")
                 icon.name: "help-about"
                 onTriggered: aboutDialog.open()
@@ -220,6 +235,7 @@ Kirigami.ApplicationWindow {
     // ── Global Keyboard Shortcuts ──────────────────────────────────
     Shortcut {
         sequence: "R"
+        enabled: root.singleKeyShortcutsEnabled
         onActivated: syncEngine.forceSync()
     }
 
@@ -251,6 +267,7 @@ Kirigami.ApplicationWindow {
 
     Shortcut {
         sequence: "N"
+        enabled: root.singleKeyShortcutsEnabled
         onActivated: {
             settings.useReaderMode = !settings.useReaderMode;
             settings.save();
@@ -259,12 +276,31 @@ Kirigami.ApplicationWindow {
 
     Shortcut {
         sequence: "C"
-        enabled: !settingsDialog.opened && !aboutDialog.opened
+        enabled: root.singleKeyShortcutsEnabled
         onActivated: articleListModel.toggleContinuousFlow()
     }
 
     Shortcut {
+        sequence: "?"
+        enabled: root.singleKeyShortcutsEnabled
+        onActivated: shortcutsDialog.open()
+    }
+
+    Shortcut {
+        sequence: "/"
+        enabled: root.singleKeyShortcutsEnabled
+        onActivated: articleListPage.openSearch()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !settingsDialog.opened && !aboutDialog.opened && !shortcutsDialog.opened
+        onActivated: articleListPage.openSearch()
+    }
+
+    Shortcut {
         sequence: "Shift+J"
+        enabled: root.singleKeyShortcutsEnabled
         onActivated: {
             let nextId = categoryListModel.getNextCategoryId(articleListModel.currentCategoryId)
             if (nextId !== -1) {
@@ -275,6 +311,7 @@ Kirigami.ApplicationWindow {
     }
     Shortcut {
         sequence: "Shift+K"
+        enabled: root.singleKeyShortcutsEnabled
         onActivated: {
             let prevId = categoryListModel.getPreviousCategoryId(articleListModel.currentCategoryId)
             if (prevId !== -1) {
@@ -286,6 +323,7 @@ Kirigami.ApplicationWindow {
 
     Shortcut {
         sequence: "Shift+A"
+        enabled: root.singleKeyShortcutsEnabled && articleListModel.searchQuery.trim() === ""
         onActivated: articleListModel.markAllAsRead()
     }
 

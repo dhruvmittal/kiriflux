@@ -41,6 +41,7 @@ Kirigami.Page {
 
     readonly property int maxReaderWidth: 760
     readonly property int maxMediaWidth: 720
+    readonly property bool lightboxOpen: imageLightbox.opened || videoLightbox.opened
 
     // Avoid WebEngineView.settings shadowing the root context "settings" object
     readonly property var appSettings: settings
@@ -1093,7 +1094,7 @@ Kirigami.Page {
 
     Shortcut {
         sequence: "Space"
-        enabled: !imageLightbox.opened && !videoLightbox.opened && root.visible
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && !root.lightboxOpen && root.visible
         onActivated: {
             if (articleListModel.continuousFlow && continuousFlowLoader.item) {
                 let flow = continuousFlowLoader.item.listView;
@@ -1118,7 +1119,7 @@ Kirigami.Page {
 
     Shortcut {
         sequence: "Shift+Space"
-        enabled: !imageLightbox.opened && !videoLightbox.opened && root.visible
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && !root.lightboxOpen && root.visible
         onActivated: {
             if (articleListModel.continuousFlow && continuousFlowLoader.item) {
                 let flow = continuousFlowLoader.item.listView;
@@ -1140,14 +1141,35 @@ Kirigami.Page {
         }
     }
 
+    Shortcut {
+        sequence: "M"
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.visible && root.articleId !== null
+        onActivated: markReadAction.trigger()
+    }
+    Shortcut {
+        sequence: "S"
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.visible && root.articleId !== null
+        onActivated: starAction.trigger()
+    }
+    Shortcut {
+        sequence: "D"
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.visible && root.articleId !== null
+        onActivated: fullContentAction.trigger()
+    }
+    Shortcut {
+        sequence: "F"
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.visible && root.articleId !== null && root.articleUrl !== ""
+        onActivated: openBrowserAction.trigger()
+    }
+
     Kirigami.Theme.colorSet: Kirigami.Theme.Window
     Kirigami.Theme.inherit: true
 
     actions: [
         Kirigami.Action {
+            id: markReadAction
             text: root.isUnread ? i18n("Mark Read") : i18n("Mark Unread")
             icon.name: root.isUnread ? "mail-mark-read" : "mail-mark-unread"
-            shortcut: "m"
             enabled: root.articleId !== null
             onTriggered: {
                 if (root.articleId !== null) {
@@ -1158,9 +1180,9 @@ Kirigami.Page {
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
+            id: starAction
             text: i18n("Star")
             icon.name: "favorite"
-            shortcut: "s"
             enabled: root.articleId !== null
             onTriggered: {
                 if (root.articleId !== null) {
@@ -1170,9 +1192,9 @@ Kirigami.Page {
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
+            id: fullContentAction
             text: i18n("Full Content")
             icon.name: "download"
-            shortcut: "d"
             enabled: root.articleId !== null
             onTriggered: {
                 if (root.articleId !== null && syncEngine) {
@@ -1182,9 +1204,9 @@ Kirigami.Page {
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
+            id: openBrowserAction
             text: i18n("Open Browser")
             icon.name: "globe"
-            shortcut: "f"
             enabled: root.articleId !== null && root.articleUrl !== ""
             onTriggered: {
                 if (root.articleUrl) {

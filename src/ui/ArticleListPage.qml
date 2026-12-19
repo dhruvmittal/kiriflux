@@ -7,6 +7,22 @@ import org.kde.kirigami as Kirigami
 Kirigami.Page {
     id: root
     property var articleViewPage: null
+    property bool searchVisible: false
+
+    function openSearch() {
+        root.searchVisible = true;
+        Qt.callLater(function() {
+            searchField.forceActiveFocus();
+            searchField.selectAll();
+        });
+    }
+
+    function closeSearch() {
+        searchField.text = "";
+        articleListModel.searchQuery = "";
+        root.searchVisible = false;
+        articleListView.forceActiveFocus();
+    }
     
     padding: 0
     leftPadding: 0
@@ -37,10 +53,19 @@ Kirigami.Page {
 
     actions: [
         Kirigami.Action {
+            text: i18n("Search")
+            icon.name: "search"
+            checkable: true
+            checked: root.searchVisible
+            onTriggered: root.searchVisible ? root.closeSearch() : root.openSearch()
+            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+        },
+        Kirigami.Action {
             text: i18n("Mark All Read")
             icon.name: "mail-mark-read"
             onTriggered: articleListModel.markAllAsRead()
             visible: articleListModel.count > 0
+            enabled: articleListModel.searchQuery.trim() === ""
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
@@ -108,6 +133,7 @@ Kirigami.Page {
 
     Shortcut {
         sequence: "J"
+        enabled: applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true
         onActivated: {
             let nextIndex = articleListView.currentIndex + 1;
             if (nextIndex < articleListModel.count) {
@@ -117,6 +143,7 @@ Kirigami.Page {
     }
     Shortcut {
         sequence: "K"
+        enabled: applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true
         onActivated: {
             let prevIndex = articleListView.currentIndex - 1;
             if (prevIndex >= 0) {
@@ -172,6 +199,33 @@ Kirigami.Page {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        Rectangle {
+            Layout.fillWidth: true
+            visible: root.searchVisible
+            implicitHeight: searchField.implicitHeight + Kirigami.Units.smallSpacing * 2
+            color: Kirigami.Theme.alternateBackgroundColor
+
+            Kirigami.SearchField {
+                id: searchField
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Kirigami.Units.smallSpacing
+                anchors.rightMargin: Kirigami.Units.smallSpacing
+                delaySearch: true
+                autoAccept: true
+                placeholderText: i18n("Search title, author, content…")
+                onAccepted: articleListModel.searchQuery = text
+                Keys.onEscapePressed: root.closeSearch()
+            }
+
+            Kirigami.Separator {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+            }
+        }
 
         QQC2.ScrollView {
             Layout.fillWidth: true

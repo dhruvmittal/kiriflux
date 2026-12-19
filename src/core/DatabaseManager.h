@@ -86,8 +86,8 @@ public:
 
     // Articles
     bool saveArticles(const QList<Article>& articles, bool skipNewRead = false);
-    QList<Article> getArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, int limit = -1, int offset = 0) const;
-    int countArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false) const;
+    QList<Article> getArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, int limit = -1, int offset = 0, const QString& searchQuery = {}) const;
+    int countArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, const QString& searchQuery = {}) const;
     QList<qint64> getUnreadArticleIds(qint64 feedId = -1, qint64 categoryId = -1, bool filterStarred = false) const;
     QHash<qint64, int> getUnreadCountsByFeed() const;
     bool reconcileUnreadIds(const QSet<qint64>& serverUnreadIds, qint64 feedId = -1);
