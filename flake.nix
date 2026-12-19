@@ -30,6 +30,8 @@
             qtbase
             qtdeclarative
             qtsvg
+            qtimageformats
+            kimageformats
             qtwayland
             kirigami
             qqc2-desktop-style
@@ -116,6 +118,9 @@
           ])}"
           export QT_PLUGIN_PATH="${pkgs.lib.makeSearchPath "lib/qt-6/plugins" (with pkgs.kdePackages; [
             qtbase
+            qtsvg
+            qtimageformats
+            kimageformats
             qtwayland
             plasma-integration
             breeze
