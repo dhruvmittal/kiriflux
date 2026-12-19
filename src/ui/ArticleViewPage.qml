@@ -42,6 +42,7 @@ Kirigami.Page {
 
     readonly property int maxReaderWidth: 760
     readonly property int maxMediaWidth: 720
+    readonly property int maxFlowCardWidth: 780
     readonly property bool lightboxOpen: imageLightbox.opened || videoLightbox.opened
 
     // Avoid WebEngineView.settings shadowing the root context "settings" object
@@ -116,10 +117,16 @@ Kirigami.Page {
         return parts.join(" • ");
     }
 
-    function computeMaxImgWidth(containerWidth) {
+    function computeMaxImgWidth(containerWidth, isCard) {
         let w = (containerWidth > 0) ? containerWidth : root.width;
-        let colWidth = Math.min(root.maxReaderWidth, Math.max(100, w - Kirigami.Units.largeSpacing * 4));
-        return Math.max(160, Math.min(colWidth - Kirigami.Units.largeSpacing * 2, root.maxMediaWidth));
+        let contentWidth;
+        if (isCard) {
+            let cardWidth = Math.min(root.maxFlowCardWidth, Math.max(0, w - Kirigami.Units.largeSpacing * 4));
+            contentWidth = cardWidth - 2 - Kirigami.Units.largeSpacing * 4;
+        } else {
+            contentWidth = Math.min(root.maxReaderWidth, Math.max(0, w - Kirigami.Units.largeSpacing * 4));
+        }
+        return Math.max(80, Math.min(Math.floor(contentWidth), root.maxMediaWidth));
     }
 
     // Hidden TextEdit for clipboard operations
@@ -504,7 +511,7 @@ Kirigami.Page {
 
     function buildVideoCardHtml(payload, thumbUrl, labelText, maxWidth) {
         let href = "kiriflux-video:" + encodeURIComponent(JSON.stringify(payload));
-        let cardWidth = Math.max(200, Math.min(maxWidth, root.maxMediaWidth));
+        let cardWidth = Math.max(80, Math.min(maxWidth - 2, root.maxMediaWidth));
         let safeLabel = root.escapeHtml(labelText || i18n("Play Video"));
         if (thumbUrl) {
             let providerThumb = root.toProviderImageUrl(thumbUrl);
@@ -663,7 +670,7 @@ Kirigami.Page {
             if (resolvedSrc) {
                 imgTag = `<a href="kiriflux-img:${encodeURIComponent(resolvedSrc)}">${imgTag}</a>`;
             }
-            return (origWidth > 64) ? `<table align="center" style="margin-top: 12px; margin-bottom: 12px;"><tr><td>${imgTag}</td></tr></table>` : imgTag;
+            return (origWidth > 64) ? `<table align="center" border="0" cellpadding="0" cellspacing="0" style="margin-top: 12px; margin-bottom: 12px;"><tr><td>${imgTag}</td></tr></table>` : imgTag;
         });
 
         // Pass A: Convert video <iframe> embeds AFTER <img> pass so thumbnails are not wrapped in kiriflux-img:
@@ -1006,6 +1013,7 @@ Kirigami.Page {
         selectedTextColor: Kirigami.Theme.highlightedTextColor
         color: root.themedTextColor
         wrapMode: TextEdit.WordWrap
+        clip: true
         Layout.fillWidth: true
 
         MouseArea {
@@ -1260,7 +1268,7 @@ Kirigami.Page {
                 QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
 
                 property alias listView: flowListView
-                property int debouncedMaxImgWidth: root.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : root.width)
+                property int debouncedMaxImgWidth: root.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : root.width, true)
 
                 ListView {
                     id: flowListView
@@ -1275,7 +1283,7 @@ Kirigami.Page {
                         interval: 150
                         repeat: false
                         onTriggered: {
-                            flowScroll.debouncedMaxImgWidth = root.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : root.width);
+                            flowScroll.debouncedMaxImgWidth = root.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : root.width, true);
                         }
                     }
 
@@ -1344,7 +1352,7 @@ Kirigami.Page {
                         // Use Rectangle instead of Kirigami.ShadowedRectangle: its mediump (fp16) SDF shader quantizes borders/corners on tall cards on NVIDIA.
                         Rectangle {
                             id: cardSurface
-                            width: Math.min(780, Math.max(240, parent.width - Kirigami.Units.largeSpacing * 4))
+                            width: Math.min(root.maxFlowCardWidth, Math.max(0, parent.width - Kirigami.Units.largeSpacing * 4))
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top
                             anchors.topMargin: Kirigami.Units.largeSpacing * 1.5
@@ -1584,18 +1592,19 @@ Kirigami.Page {
                 QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
                 contentWidth: availableWidth
 
-                property int debouncedMaxImgWidth: root.computeMaxImgWidth(readerScroll.width)
+                property int debouncedMaxImgWidth: root.computeMaxImgWidth(readerScroll.availableWidth > 0 ? readerScroll.availableWidth : readerScroll.width, false)
 
                 Timer {
                     id: readerImgWidthDebounceTimer
                     interval: 150
                     repeat: false
                     onTriggered: {
-                        readerScroll.debouncedMaxImgWidth = root.computeMaxImgWidth(readerScroll.width);
+                        readerScroll.debouncedMaxImgWidth = root.computeMaxImgWidth(readerScroll.availableWidth > 0 ? readerScroll.availableWidth : readerScroll.width, false);
                     }
                 }
 
                 onWidthChanged: readerImgWidthDebounceTimer.restart()
+                onAvailableWidthChanged: readerImgWidthDebounceTimer.restart()
 
                 property var updateContent: function() {
                     if (readerScroll.contentItem) {
