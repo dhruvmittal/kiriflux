@@ -14,6 +14,7 @@ class ArticleListModel : public QAbstractListModel
     Q_PROPERTY(QString filterMode READ filterMode WRITE setFilterMode NOTIFY filterChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentNameChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    Q_PROPERTY(bool continuousFlow READ continuousFlow NOTIFY continuousFlowChanged)
 
 public:
     enum Roles {
@@ -52,6 +53,7 @@ public:
     void setFilterMode(const QString &mode);
 
     QString currentName() const;
+    bool continuousFlow() const;
 
 public slots:
     void refresh(bool forceReset = false);
@@ -64,6 +66,7 @@ public slots:
     void markAllAsRead();
     void toggleStarred(int index);
     void toggleStarredById(qint64 id);
+    Q_INVOKABLE void toggleContinuousFlow();
     Q_INVOKABLE QVariantMap get(int row) const;
     Q_INVOKABLE QVariantMap getById(qint64 id) const;
     Q_INVOKABLE qint64 idAt(int row) const;
@@ -74,6 +77,7 @@ signals:
     void filterChanged();
     void currentNameChanged();
     void countChanged();
+    void continuousFlowChanged();
 
 private:
     SyncEngine *m_syncEngine{nullptr};

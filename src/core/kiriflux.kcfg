@@ -98,6 +98,9 @@
       <label>Close reading pane when switching filters or feeds</label>
       <default>false</default>
     </entry>
+    <entry name="ContinuousFlowScopes" type="StringList">
+      <label>Per-scope continuous flow overrides (all:0|1, c:&lt;id&gt;:0|1, f:&lt;id&gt;:0|1)</label>
+    </entry>
   </group>
   <group name="Fonts">
     <entry name="LeftPaneFont" type="Font">

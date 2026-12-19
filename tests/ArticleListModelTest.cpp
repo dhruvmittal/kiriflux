@@ -32,6 +32,8 @@ private slots:
     void testPrunedCurrentFeedResets();
     void testPrunedCurrentCategoryResets();
     void testSyncEngineInjection();
+    void testContinuousFlowInheritanceAndPruning();
+    void testContinuousFlowPrunedAndLoadRevert();
 
 private:
     void seedData();
@@ -552,6 +554,151 @@ void ArticleListModelTest::testSyncEngineInjection()
     DatabaseManager::instance().saveArticles({a4});
     emit syncEngine.articlesUpdated(false);
     QCOMPARE(model.rowCount(), 4);
+}
+
+void ArticleListModelTest::testContinuousFlowInheritanceAndPruning()
+{
+    Settings::self()->setContinuousFlowScopes({});
+    Settings::self()->save();
+
+    Category c1{1, QStringLiteral("Comics"), 0};
+    Category c10{10, QStringLiteral("News"), 0};
+    DatabaseManager::instance().saveCategories({c1, c10});
+
+    Feed f10{10, QStringLiteral("XKCD"), {}, {}, 1, 0};
+    Feed f20{20, QStringLiteral("SMBC"), {}, {}, 1, 0};
+    Feed f30{30, QStringLiteral("Other"), {}, {}, 10, 0};
+    Feed f40{40, QStringLiteral("NoCat"), {}, {}, 0, 0};
+    DatabaseManager::instance().saveFeeds({f10, f20, f30, f40});
+
+    ArticleListModel model;
+    QSignalSpy flowSpy(&model, &ArticleListModel::continuousFlowChanged);
+
+    // 1. Default is false everywhere
+    QCOMPARE(model.continuousFlow(), false);
+    model.setCurrentCategoryId(1);
+    QCOMPARE(model.continuousFlow(), false);
+    QCOMPARE(flowSpy.count(), 1);
+    model.setCurrentFeedId(10);
+    QCOMPARE(model.continuousFlow(), false);
+    QCOMPARE(flowSpy.count(), 2);
+
+    // 2. Toggle Category 1 ON -> stored as c:1:1; child feeds inherit ON; Category 10 stays OFF
+    model.setCurrentCategoryId(1);
+    flowSpy.clear();
+    model.toggleContinuousFlow();
+    QCOMPARE(model.continuousFlow(), true);
+    QCOMPARE(flowSpy.count(), 1);
+    QCOMPARE(Settings::self()->continuousFlowScopes(), QStringList{QStringLiteral("c:1:1")});
+
+    model.setCurrentFeedId(10);
+    QCOMPARE(model.continuousFlow(), true);
+    model.setCurrentFeedId(20);
+    QCOMPARE(model.continuousFlow(), true);
+    model.setCurrentCategoryId(10);
+    QCOMPARE(model.continuousFlow(), false); // no prefix collision between c:1 and c:10
+    model.setCurrentFeedId(30);
+    QCOMPARE(model.continuousFlow(), false);
+    model.setCurrentFeedId(-1);
+    QCOMPARE(model.continuousFlow(), false);
+
+    // 3. Feed 10 overrides Category 1 OFF -> adds f:10:0; toggling back ON prunes redundant f:10:0
+    model.setCurrentFeedId(10);
+    model.toggleContinuousFlow();
+    QCOMPARE(model.continuousFlow(), false);
+    QCOMPARE(Settings::self()->continuousFlowScopes(),
+             (QStringList{QStringLiteral("c:1:1"), QStringLiteral("f:10:0")}));
+    // Sibling feed 20 still inherits ON from Category 1
+    model.setCurrentFeedId(20);
+    QCOMPARE(model.continuousFlow(), true);
+
+    model.setCurrentFeedId(10);
+    model.toggleContinuousFlow();
+    QCOMPARE(model.continuousFlow(), true);
+    QCOMPARE(Settings::self()->continuousFlowScopes(), QStringList{QStringLiteral("c:1:1")});
+
+    // 4. Toggle All ON -> adds all:1; Feed 40 (no category) inherits All; Category 10 overrides OFF -> c:10:0
+    model.setCurrentFeedId(-1);
+    model.toggleContinuousFlow();
+    QCOMPARE(model.continuousFlow(), true);
+    QVERIFY(Settings::self()->continuousFlowScopes().contains(QStringLiteral("all:1")));
+
+    model.setCurrentFeedId(40);
+    QCOMPARE(model.continuousFlow(), true);
+
+    model.setCurrentCategoryId(10);
+    QCOMPARE(model.continuousFlow(), true);
+    model.toggleContinuousFlow();
+    QCOMPARE(model.continuousFlow(), false);
+    QVERIFY(Settings::self()->continuousFlowScopes().contains(QStringLiteral("c:10:0")));
+    model.setCurrentFeedId(30);
+    QCOMPARE(model.continuousFlow(), false);
+
+    // Toggling Category 10 back ON prunes c:10:0 (matches All=ON)
+    model.setCurrentCategoryId(10);
+    model.toggleContinuousFlow();
+    QCOMPARE(model.continuousFlow(), true);
+    QVERIFY(!Settings::self()->continuousFlowScopes().contains(QStringLiteral("c:10:0")));
+    QVERIFY(!Settings::self()->continuousFlowScopes().contains(QStringLiteral("c:10:1")));
+
+    // Toggling All back OFF prunes all:1
+    model.setCurrentCategoryId(-1);
+    model.toggleContinuousFlow();
+    QCOMPARE(model.continuousFlow(), false);
+    QVERIFY(!Settings::self()->continuousFlowScopes().contains(QStringLiteral("all:1")));
+    QVERIFY(!Settings::self()->continuousFlowScopes().contains(QStringLiteral("all:0")));
+
+    // Reset scopes
+    Settings::self()->setContinuousFlowScopes({});
+    Settings::self()->save();
+}
+
+void ArticleListModelTest::testContinuousFlowPrunedAndLoadRevert()
+{
+    Settings::self()->setContinuousFlowScopes({QStringLiteral("f:10:1"), QStringLiteral("c:100:1")});
+    Settings::self()->save();
+
+    Category c100{100, QStringLiteral("Tech"), 0};
+    DatabaseManager::instance().saveCategories({c100});
+    Feed f10{10, QStringLiteral("F10"), {}, {}, 100, 0};
+    Feed f20{20, QStringLiteral("F20"), {}, {}, 100, 0};
+    DatabaseManager::instance().saveFeeds({f10, f20});
+
+    ArticleListModel model;
+    model.setCurrentFeedId(10);
+    QCOMPARE(model.continuousFlow(), true);
+
+    // Pruning current feed emits continuousFlowChanged and falls back to All (false)
+    QSignalSpy flowSpy(&model, &ArticleListModel::continuousFlowChanged);
+    DatabaseManager::instance().saveFeeds({f20}, true);
+    model.refresh(false);
+    QCOMPARE(model.currentFeedId(), qint64(-1));
+    QCOMPARE(model.continuousFlow(), false);
+    QCOMPARE(flowSpy.count(), 1);
+
+    // Pruning current category emits continuousFlowChanged and falls back to All (false)
+    model.setCurrentCategoryId(100);
+    QCOMPARE(model.continuousFlow(), true);
+    flowSpy.clear();
+    DatabaseManager::instance().saveCategories({}, true);
+    model.refresh(false);
+    QCOMPARE(model.currentCategoryId(), qint64(-1));
+    QCOMPARE(model.continuousFlow(), false);
+    QCOMPARE(flowSpy.count(), 1);
+
+    // Settings::load() revert fires continuousFlowChanged
+    model.setCurrentFeedId(-1);
+    QCOMPARE(model.continuousFlow(), false);
+    Settings::self()->setContinuousFlowScopes({QStringLiteral("all:1")});
+    QCOMPARE(model.continuousFlow(), true);
+    flowSpy.clear();
+    QVERIFY(QMetaObject::invokeMethod(Settings::self(), "load"));
+    QCOMPARE(model.continuousFlow(), false);
+    QCOMPARE(flowSpy.count(), 1);
+
+    // Reset scopes
+    Settings::self()->setContinuousFlowScopes({});
+    Settings::self()->save();
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

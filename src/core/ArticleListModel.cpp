@@ -4,6 +4,43 @@
 #include "kiriflux.h"
 #include <KLocalizedString>
 #include <QSet>
+#include <algorithm>
+#include <optional>
+
+static std::optional<bool> findScopeOverride(const QStringList& scopes, const QString& prefix)
+{
+    const QString onEntry = prefix + QStringLiteral(":1");
+    const QString offEntry = prefix + QStringLiteral(":0");
+    for (const QString& entry : scopes) {
+        if (entry == onEntry) {
+            return true;
+        }
+        if (entry == offEntry) {
+            return false;
+        }
+    }
+    return std::nullopt;
+}
+
+static bool resolveContinuousFlowScope(const QStringList& scopes, qint64 feedId, qint64 categoryId,
+                                       QString& outPrefix, bool& outInheritedDefault)
+{
+    const bool allEffective = findScopeOverride(scopes, QStringLiteral("all")).value_or(false);
+    if (feedId != -1) {
+        outPrefix = QStringLiteral("f:%1").arg(feedId);
+        const qint64 catId = DatabaseManager::instance().getFeedCategoryId(feedId);
+        outInheritedDefault = (catId > 0)
+            ? findScopeOverride(scopes, QStringLiteral("c:%1").arg(catId)).value_or(allEffective)
+            : allEffective;
+    } else if (categoryId != -1) {
+        outPrefix = QStringLiteral("c:%1").arg(categoryId);
+        outInheritedDefault = allEffective;
+    } else {
+        outPrefix = QStringLiteral("all");
+        outInheritedDefault = false;
+    }
+    return findScopeOverride(scopes, outPrefix).value_or(outInheritedDefault);
+}
 
 static void decodeFilterMode(const QString& mode, ArticleStatus& status, bool& starred)
 {
@@ -60,6 +97,9 @@ ArticleListModel::ArticleListModel(SyncEngine *syncEngine, QObject *parent)
         m_filterMode = QStringLiteral("all");
     }
 
+    connect(Settings::self(), &Settings::ContinuousFlowScopesChanged,
+            this, &ArticleListModel::continuousFlowChanged);
+
     if (m_syncEngine) {
         connect(m_syncEngine, &SyncEngine::articlesUpdated, this, &ArticleListModel::refresh);
         connect(m_syncEngine, &SyncEngine::articleContentUpdated, this, &ArticleListModel::onArticleContentUpdated);
@@ -110,6 +150,7 @@ void ArticleListModel::setCurrentFeedId(qint64 id)
     emit currentFeedIdChanged();
     emit currentCategoryIdChanged();
     emit currentNameChanged();
+    emit continuousFlowChanged();
 }
 
 void ArticleListModel::setCurrentCategoryId(qint64 id)
@@ -121,6 +162,7 @@ void ArticleListModel::setCurrentCategoryId(qint64 id)
     emit currentCategoryIdChanged();
     emit currentFeedIdChanged();
     emit currentNameChanged();
+    emit continuousFlowChanged();
 }
 
 void ArticleListModel::markAsRead(int index, bool read)
@@ -192,6 +234,38 @@ QString ArticleListModel::currentName() const
         return DatabaseManager::instance().getCategoryTitle(m_currentCategoryId);
     }
     return i18n("All Articles");
+}
+
+bool ArticleListModel::continuousFlow() const
+{
+    QString prefix;
+    bool inheritedDefault = false;
+    return resolveContinuousFlowScope(Settings::self()->continuousFlowScopes(),
+                                      m_currentFeedId, m_currentCategoryId,
+                                      prefix, inheritedDefault);
+}
+
+void ArticleListModel::toggleContinuousFlow()
+{
+    QStringList scopes = Settings::self()->continuousFlowScopes();
+    QString prefix;
+    bool inheritedDefault = false;
+    const bool current = resolveContinuousFlowScope(scopes,
+                                                    m_currentFeedId, m_currentCategoryId,
+                                                    prefix, inheritedDefault);
+    const bool next = !current;
+    const QString prefixWithColon = prefix + QLatin1Char(':');
+
+    scopes.erase(std::remove_if(scopes.begin(), scopes.end(), [&prefixWithColon](const QString& entry) {
+        return entry.startsWith(prefixWithColon);
+    }), scopes.end());
+
+    if (next != inheritedDefault) {
+        scopes.append(prefixWithColon + (next ? QLatin1Char('1') : QLatin1Char('0')));
+    }
+
+    Settings::self()->setContinuousFlowScopes(scopes);
+    Settings::self()->save();
 }
 
 void ArticleListModel::markAllAsRead()
@@ -313,6 +387,7 @@ void ArticleListModel::refresh(bool forceReset)
     if (selectionPruned) {
         forceReset = true;
         emit currentNameChanged();
+        emit continuousFlowChanged();
     }
 
     ArticleStatus status = ArticleStatus::All;

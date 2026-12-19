@@ -411,6 +411,21 @@ QString DatabaseManager::getFeedTitle(qint64 feedId) const
     return {};
 }
 
+qint64 DatabaseManager::getFeedCategoryId(qint64 feedId) const
+{
+    if (feedId <= 0) {
+        return -1;
+    }
+    QSqlQuery query(getDb());
+    query.prepare(QStringLiteral("SELECT category_id FROM feeds WHERE id = ?"));
+    query.addBindValue(feedId);
+    if (query.exec() && query.next()) {
+        const qint64 catId = query.value(0).toLongLong();
+        return catId > 0 ? catId : -1;
+    }
+    return -1;
+}
+
 QList<qint64> DatabaseManager::getFeedIdsMissingIcons() const
 {
     QList<qint64> ids;

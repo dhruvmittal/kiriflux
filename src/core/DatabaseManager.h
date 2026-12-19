@@ -74,6 +74,7 @@ public:
     void saveFeeds(const QList<Feed>& feeds, bool pruneMissing = false);
     QList<Feed> getAllFeeds() const;
     QString getFeedTitle(qint64 feedId) const;
+    qint64 getFeedCategoryId(qint64 feedId) const;
     QList<qint64> getFeedIdsMissingIcons() const;
     void saveFeedIcon(qint64 feedId, const QString& iconData);
     QString getFeedIconData(qint64 feedId) const;

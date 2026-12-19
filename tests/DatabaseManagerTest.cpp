@@ -141,14 +141,26 @@ void DatabaseManagerTest::testCategories()
 void DatabaseManagerTest::testFeeds()
 {
     Feed f1{101, "The Verge", "https://theverge.com", "https://theverge.com/rss", 1, 0, 55, false};
-    DatabaseManager::instance().saveFeeds({f1});
+    Feed fNoCat{102, "Uncategorized", "https://example.com", "https://example.com/rss", 0, 0, 0, false};
+    DatabaseManager::instance().saveFeeds({f1, fNoCat});
 
     auto feeds = DatabaseManager::instance().getAllFeeds();
-    QCOMPARE(feeds.size(), 1);
-    QCOMPARE(feeds[0].title, QString("The Verge"));
-    QCOMPARE(feeds[0].categoryId, qint64(1));
-    QCOMPARE(feeds[0].iconId, qint64(55));
-    QCOMPARE(feeds[0].hasIcon, false);
+    QCOMPARE(feeds.size(), 2);
+    auto it = std::find_if(feeds.cbegin(), feeds.cend(), [](const Feed& f) { return f.id == 101; });
+    QVERIFY(it != feeds.cend());
+    QCOMPARE(it->title, QString("The Verge"));
+    QCOMPARE(it->categoryId, qint64(1));
+    QCOMPARE(it->iconId, qint64(55));
+    QCOMPARE(it->hasIcon, false);
+
+    QCOMPARE(DatabaseManager::instance().getFeedCategoryId(101), qint64(1));
+    QCOMPARE(DatabaseManager::instance().getFeedCategoryId(102), qint64(-1));
+    QCOMPARE(DatabaseManager::instance().getFeedCategoryId(9999), qint64(-1));
+    QCOMPARE(DatabaseManager::instance().getFeedCategoryId(0), qint64(-1));
+    QCOMPARE(DatabaseManager::instance().getFeedCategoryId(-5), qint64(-1));
+
+    // Clean up extra feed so subsequent tests still see only feed 101
+    DatabaseManager::instance().saveFeeds({f1}, true);
 }
 
 void DatabaseManagerTest::testFeedIconsAndMigration()

@@ -99,6 +99,20 @@ private slots:
         QCOMPARE(s->apiUrl(), savedUrl);
         QCOMPARE(s->leftPaneWidth(), 450);
         QCOMPARE(urlSpy.count(), 2);
+
+        // ContinuousFlowScopes persistence and load() revert
+        const QStringList savedScopes = {QStringLiteral("all:1"), QStringLiteral("c:3:0"), QStringLiteral("f:42:1")};
+        s->setContinuousFlowScopes(savedScopes);
+        s->save();
+
+        QSignalSpy scopesSpy(s, &Settings::ContinuousFlowScopesChanged);
+        s->setContinuousFlowScopes({QStringLiteral("all:0")});
+        QCOMPARE(s->continuousFlowScopes(), QStringList{QStringLiteral("all:0")});
+        QCOMPARE(scopesSpy.count(), 1);
+
+        QVERIFY(QMetaObject::invokeMethod(s, "load"));
+        QCOMPARE(s->continuousFlowScopes(), savedScopes);
+        QCOMPARE(scopesSpy.count(), 2);
     }
 };
 
