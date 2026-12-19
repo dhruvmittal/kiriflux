@@ -24,6 +24,9 @@ Kirigami.Page {
     property int pendingScrollIndex: -1
     property bool programmaticScroll: false
     property bool userScrolled: false
+    property bool scrolledDown: false
+    property real lastFlowContentY: 0
+    property int lastSyncedFlowIndex: -1
 
     // Properties populated via loadArticle() / setActiveArticle()
     property string articleTitle: ""
@@ -147,6 +150,8 @@ Kirigami.Page {
         if (index < 0) return;
         root.pendingScrollIndex = index;
         root.userScrolled = false;
+        root.scrolledDown = false;
+        root.lastSyncedFlowIndex = index;
         flowScrollTimer.stop();
         root.programmaticScroll = true;
         programmaticScrollSettleTimer.restart();
@@ -164,8 +169,11 @@ Kirigami.Page {
         root.pendingScrollIndex = -1;
         root.programmaticScroll = true;
         root.userScrolled = false;
+        root.scrolledDown = false;
+        root.lastSyncedFlowIndex = targetIndex;
         flowScrollTimer.stop();
         flow.positionViewAtIndex(targetIndex, ListView.Beginning);
+        root.lastFlowContentY = flow.contentY;
         programmaticScrollSettleTimer.restart();
     }
 
@@ -174,7 +182,33 @@ Kirigami.Page {
         root.programmaticScroll = false;
         root.pendingScrollIndex = -1;
         root.userScrolled = true;
-        flowScrollTimer.restart();
+    }
+
+    function sampleFlowActiveIndex(flow) {
+        if (!flow || flow.count === 0) return -1;
+        if (flow.contentY <= flow.originY + 8) return 0;
+        let maxY = flow.originY + Math.max(0, flow.contentHeight - flow.height);
+        if (maxY > flow.originY && flow.contentY >= maxY - 8) return flow.count - 1;
+        let probeY = flow.contentY + Math.min(220, flow.height * 0.25);
+        let idx = flow.indexAt(flow.width / 2, probeY);
+        if (idx < 0) {
+            idx = flow.indexAt(flow.width / 2, probeY + 48);
+        }
+        return idx;
+    }
+
+    function syncActiveCardFromFlow() {
+        if (!articleListModel.continuousFlow || root.programmaticScroll) return;
+        if (continuousFlowLoader.status !== Loader.Ready || !continuousFlowLoader.item) return;
+        let flow = continuousFlowLoader.item.listView;
+        if (!flow || flow.count === 0) return;
+
+        let idx = root.sampleFlowActiveIndex(flow);
+        if (idx >= 0 && idx !== root.lastSyncedFlowIndex) {
+            root.lastSyncedFlowIndex = idx;
+            root.setActiveArticle(idx);
+            root.activeIndexChanged(idx);
+        }
     }
 
     function clearArticle() {
@@ -215,14 +249,15 @@ Kirigami.Page {
         if (continuousFlowLoader.status === Loader.Ready && continuousFlowLoader.item) {
             let flow = continuousFlowLoader.item.listView;
             if (flow && flow.height > 0) {
-                let topIndex = flow.indexAt(flow.width / 2, flow.contentY + 24);
-                if (topIndex < 0) topIndex = flow.indexAt(flow.width / 2, flow.contentY + 72);
+                let topIndex = root.sampleFlowActiveIndex(flow);
                 if (topIndex >= 0 && topIndex < articleListModel.count) {
+                    root.lastSyncedFlowIndex = topIndex;
                     root.setActiveArticle(topIndex);
                     return;
                 }
             }
         }
+        root.lastSyncedFlowIndex = 0;
         root.setActiveArticle(0);
     }
 
@@ -310,25 +345,19 @@ Kirigami.Page {
 
     Timer {
         id: flowScrollTimer
-        interval: 180
+        interval: 200
         repeat: false
         onTriggered: {
             if (!articleListModel.continuousFlow) return;
             if (continuousFlowLoader.status !== Loader.Ready || !continuousFlowLoader.item) return;
-            if (root.programmaticScroll) return;
+            if (!root.userScrolled || !root.scrolledDown || root.programmaticScroll) return;
+            if (!settings || !settings.markAsReadOnScroll) return;
             let flow = continuousFlowLoader.item.listView;
             if (!flow || flow.count === 0) return;
 
-            let topIndex = flow.indexAt(flow.width / 2, flow.contentY + 24);
-            if (topIndex < 0) {
-                topIndex = flow.indexAt(flow.width / 2, flow.contentY + 72);
-            }
-            if (topIndex >= 0 && !root.programmaticScroll) {
-                root.setActiveArticle(topIndex);
-                root.activeIndexChanged(topIndex);
-                if (root.userScrolled && settings && settings.markAsReadOnScroll && topIndex > 0) {
-                    articleListModel.markReadUpTo(topIndex);
-                }
+            let idx = root.sampleFlowActiveIndex(flow);
+            if (idx > 0) {
+                articleListModel.markReadUpTo(idx);
             }
         }
     }
@@ -339,8 +368,10 @@ Kirigami.Page {
             flowScrollTimer.stop();
             programmaticScrollSettleTimer.stop();
             root.userScrolled = false;
+            root.scrolledDown = false;
             root.programmaticScroll = false;
             root.pendingScrollIndex = -1;
+            root.lastSyncedFlowIndex = -1;
 
             if (articleListModel.continuousFlow) {
                 if (root.articleId !== null) {
@@ -369,16 +400,22 @@ Kirigami.Page {
         }
         function onModelReset() {
             root.userScrolled = false;
+            root.scrolledDown = false;
+            root.lastSyncedFlowIndex = -1;
             flowScrollTimer.stop();
             Qt.callLater(root.resyncActiveCardMetadata);
         }
         function onRowsInserted() {
             root.userScrolled = false;
+            root.scrolledDown = false;
+            root.lastSyncedFlowIndex = -1;
             flowScrollTimer.stop();
             Qt.callLater(root.resyncActiveCardMetadata);
         }
         function onRowsRemoved() {
             root.userScrolled = false;
+            root.scrolledDown = false;
+            root.lastSyncedFlowIndex = -1;
             flowScrollTimer.stop();
             Qt.callLater(root.resyncActiveCardMetadata);
         }
@@ -554,9 +591,13 @@ Kirigami.Page {
                 let flow = continuousFlowLoader.item.listView;
                 if (!flow) return;
                 root.markUserScrolled();
+                root.scrolledDown = true;
                 let minY = flow.originY;
                 let maxY = flow.originY + Math.max(0, flow.contentHeight - flow.height);
                 flow.contentY = Math.min(maxY, Math.max(minY, flow.contentY + flow.height * 0.85));
+                root.lastFlowContentY = flow.contentY;
+                root.syncActiveCardFromFlow();
+                flowScrollTimer.restart();
             } else if (settings && settings.useReaderMode && readerModeLoader.item) {
                 let flick = readerModeLoader.item.contentItem;
                 let maxScroll = Math.max(0, flick.contentHeight - flick.height);
@@ -575,9 +616,13 @@ Kirigami.Page {
                 let flow = continuousFlowLoader.item.listView;
                 if (!flow) return;
                 root.markUserScrolled();
+                root.scrolledDown = false;
+                flowScrollTimer.stop();
                 let minY = flow.originY;
                 let maxY = flow.originY + Math.max(0, flow.contentHeight - flow.height);
                 flow.contentY = Math.max(minY, Math.min(maxY, flow.contentY - flow.height * 0.85));
+                root.lastFlowContentY = flow.contentY;
+                root.syncActiveCardFromFlow();
             } else if (settings && settings.useReaderMode && readerModeLoader.item) {
                 let flick = readerModeLoader.item.contentItem;
                 flick.contentY = Math.max(flick.contentY - flick.height, 0);
@@ -712,10 +757,24 @@ Kirigami.Page {
                         }
                     }
                     onContentYChanged: {
-                        if (!root.programmaticScroll && (dragging || flicking || (flowScroll.QQC2.ScrollBar.vertical && flowScroll.QQC2.ScrollBar.vertical.pressed))) {
-                            root.markUserScrolled();
-                        } else if (!root.programmaticScroll && root.userScrolled) {
-                            flowScrollTimer.restart();
+                        let delta = contentY - root.lastFlowContentY;
+                        root.lastFlowContentY = contentY;
+                        if (!root.programmaticScroll) {
+                            if (dragging || flicking || (flowScroll.QQC2.ScrollBar.vertical && flowScroll.QQC2.ScrollBar.vertical.pressed)) {
+                                root.userScrolled = true;
+                            }
+                            if (root.userScrolled) {
+                                if (delta > 0.5) {
+                                    root.scrolledDown = true;
+                                } else if (delta < -0.5) {
+                                    root.scrolledDown = false;
+                                    flowScrollTimer.stop();
+                                }
+                                root.syncActiveCardFromFlow();
+                                if (root.scrolledDown) {
+                                    flowScrollTimer.restart();
+                                }
+                            }
                         }
                     }
 
