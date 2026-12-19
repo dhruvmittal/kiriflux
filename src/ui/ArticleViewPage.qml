@@ -1341,7 +1341,8 @@ Kirigami.Page {
                         implicitHeight: cardSurface.height + Kirigami.Units.largeSpacing * 1.5 + (index === articleListModel.count - 1 ? Kirigami.Units.largeSpacing * 2 : 0)
                         height: implicitHeight
 
-                        Kirigami.ShadowedRectangle {
+                        // Use Rectangle instead of Kirigami.ShadowedRectangle: its mediump (fp16) SDF shader quantizes borders/corners on tall cards on NVIDIA.
+                        Rectangle {
                             id: cardSurface
                             width: Math.min(780, Math.max(240, parent.width - Kirigami.Units.largeSpacing * 4))
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -1350,17 +1351,19 @@ Kirigami.Page {
                             height: cardColumn.implicitHeight + 2
                             radius: 10
                             color: root.flowCardColor
-                            border.width: 1
-                            border.color: flowDelegate.isActiveCard ? Kirigami.Theme.highlightColor : root.flowCardBorderColor
-                            shadow.size: flowDelegate.isActiveCard ? 14 : 8
-                            shadow.yOffset: flowDelegate.isActiveCard ? 3 : 2
-                            shadow.color: root.isDarkTheme
-                                ? Qt.rgba(0, 0, 0, flowDelegate.isActiveCard ? 0.42 : 0.28)
-                                : Qt.rgba(0, 0, 0, flowDelegate.isActiveCard ? 0.14 : 0.08)
                             opacity: (!flowDelegate.isActiveCard && flowDelegate.isReadCard) ? 0.68 : 1.0
 
                             Behavior on opacity {
                                 NumberAnimation { duration: 160 }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                z: 2
+                                color: "transparent"
+                                radius: cardSurface.radius
+                                border.width: 1
+                                border.color: flowDelegate.isActiveCard ? Kirigami.Theme.highlightColor : root.flowCardBorderColor
                             }
 
                             TapHandler {
