@@ -165,7 +165,19 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
     }
 
     if (id.startsWith(QLatin1String("img/"))) {
-        const QString raw = id.mid(4);
+        QString raw = id.mid(4);
+        int maxWidth = 0;
+        if (raw.startsWith(QLatin1String("maxw="))) {
+            const int slashIdx = raw.indexOf(QLatin1Char('/'));
+            if (slashIdx > 5) {
+                bool ok = false;
+                const int parsed = raw.mid(5, slashIdx - 5).toInt(&ok);
+                if (ok && parsed > 0) {
+                    maxWidth = parsed;
+                }
+                raw = raw.mid(slashIdx + 1);
+            }
+        }
         const bool alreadyDecoded = raw.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
                                  || raw.startsWith(QLatin1String("https://"), Qt::CaseInsensitive);
         const QUrl url(alreadyDecoded ? raw : QUrl::fromPercentEncoding(raw.toUtf8()));
@@ -184,7 +196,7 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
         state->reply = reply;
 
         // Connect with reply as context so readAll()/deleteLater() execute strictly on the main thread.
-        QObject::connect(reply, &QNetworkReply::finished, reply, [state, reply, requestedSize]() {
+        QObject::connect(reply, &QNetworkReply::finished, reply, [state, reply, requestedSize, maxWidth]() {
             state->reply = nullptr;
             const auto error = reply->error();
             const QString errorStr = reply->errorString();
@@ -209,7 +221,7 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
                 return;
             }
 
-            QThreadPool::globalInstance()->start([state, payload, requestedSize]() {
+            QThreadPool::globalInstance()->start([state, payload, requestedSize, maxWidth]() {
                 if (QCoreApplication::closingDown()) {
                     return;
                 }
@@ -226,6 +238,16 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
                         completeState(state, {}, QStringLiteral("Invalid image data"));
                     }
                     return;
+                }
+
+                if (maxWidth > 0 && img.width() > maxWidth) {
+                    {
+                        QMutexLocker lock(&state->mutex);
+                        if (state->cancelled || state->completed) {
+                            return;
+                        }
+                    }
+                    img = img.scaledToWidth(maxWidth, Qt::SmoothTransformation);
                 }
 
                 if (requestedSize.isValid() && !requestedSize.isEmpty()) {

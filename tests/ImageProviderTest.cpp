@@ -637,6 +637,27 @@ private slots:
         QCOMPARE(stats->doubleFinish.load(), 0);
     }
 
+    void testMaxWidthDownscaleAndNoUpscale()
+    {
+        const QString largeUrl = m_server->urlString(QStringLiteral("/large/maxw_check.png"));
+        const QString largeId = QStringLiteral("img/maxw=200/") + QString::fromUtf8(QUrl::toPercentEncoding(largeUrl));
+        const ResponseResult largeRes = runSingleOnThread(QThread::currentThread(), largeId);
+        QVERIFY(largeRes.finished);
+        QCOMPARE(largeRes.finishCount, 1);
+        QVERIFY(largeRes.hasFactory);
+        QVERIFY(largeRes.errorString.isEmpty());
+        QCOMPARE(largeRes.imageSize, QSize(200, 200));
+
+        const QString smallUrl = m_server->urlString(QStringLiteral("/fast/maxw_small.png"));
+        const QString smallId = QStringLiteral("img/maxw=200/") + QString::fromUtf8(QUrl::toPercentEncoding(smallUrl));
+        const ResponseResult smallRes = runSingleOnThread(QThread::currentThread(), smallId);
+        QVERIFY(smallRes.finished);
+        QCOMPARE(smallRes.finishCount, 1);
+        QVERIFY(smallRes.hasFactory);
+        QVERIFY(smallRes.errorString.isEmpty());
+        QCOMPARE(smallRes.imageSize, QSize(4, 4));
+    }
+
     void testInvalidRoutesAndSchemes()
     {
         for (const QString& badId : {

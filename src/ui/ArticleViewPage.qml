@@ -291,8 +291,11 @@ Kirigami.Page {
         }
     }
 
-    function toProviderImageUrl(url) {
+    function toProviderImageUrl(url, maxWidth) {
         if (url && /^https?:\/\//i.test(url)) {
+            if (maxWidth !== undefined && maxWidth > 0) {
+                return "image://kiriflux/img/maxw=" + Math.round(maxWidth) + "/" + encodeURIComponent(url);
+            }
             return "image://kiriflux/img/" + encodeURIComponent(url);
         }
         return url;
@@ -410,25 +413,33 @@ Kirigami.Page {
             let heightMatch = attributes.match(/(?:^|\s)height=["']?(\d+)(?:px)?["']?/i);
             let origWidth = widthMatch ? parseInt(widthMatch[1], 10) : 0;
             let origHeight = heightMatch ? parseInt(heightMatch[1], 10) : 0;
-            let targetWidth = (origWidth > 0 && origWidth < effMaxWidth) ? origWidth : effMaxWidth;
-            let sizeAttrs = `width="${targetWidth}"`;
-            if (origWidth > 0 && origHeight > 0) {
-                let targetHeight = Math.round(origHeight * targetWidth / origWidth);
-                sizeAttrs += ` height="${targetHeight}"`;
+            let sizeAttrs = "";
+            let useMaxWidthRoute = false;
+            if (origWidth > 0) {
+                let targetWidth = (origWidth < effMaxWidth) ? origWidth : effMaxWidth;
+                sizeAttrs = `width="${targetWidth}"`;
+                if (origHeight > 0) {
+                    let targetHeight = Math.round(origHeight * targetWidth / origWidth);
+                    sizeAttrs += ` height="${targetHeight}"`;
+                }
+            } else {
+                useMaxWidthRoute = true;
             }
             let cleanAttrs = attributes.replace(/(^|\s)(?:width|height)=["'][^"']*["']/gi, "$1");
             cleanAttrs = cleanAttrs.replace(/(^|\s)(?:width|height)=\d+(?:px)?(?=\s|$)/gi, "$1");
             let rawSrc = (srcMatch && srcMatch[1]) ? srcMatch[1].replace(/&amp;/gi, "&") : "";
             let resolvedSrc = rawSrc ? root.resolveImageUrl(rawSrc, effBaseUrl) : "";
             if (resolvedSrc) {
-                let providerSrc = root.toProviderImageUrl(resolvedSrc);
+                let providerSrc = useMaxWidthRoute
+                    ? root.toProviderImageUrl(resolvedSrc, effMaxWidth)
+                    : root.toProviderImageUrl(resolvedSrc);
                 cleanAttrs = cleanAttrs.replace(/(^|\s)src=["'][^"']*["']/i, `$1src="${providerSrc}"`);
             }
-            let imgTag = `<img ${sizeAttrs} ${cleanAttrs}>`;
+            let imgTag = sizeAttrs ? `<img ${sizeAttrs} ${cleanAttrs}>` : `<img ${cleanAttrs}>`;
             if (resolvedSrc) {
                 imgTag = `<a href="kiriflux-img:${encodeURIComponent(resolvedSrc)}">${imgTag}</a>`;
             }
-            return (origWidth > 0 && origWidth <= 64) ? imgTag : `<table align="center" style="margin-top: 12px; margin-bottom: 12px;"><tr><td>${imgTag}</td></tr></table>`;
+            return (origWidth > 64) ? `<table align="center" style="margin-top: 12px; margin-bottom: 12px;"><tr><td>${imgTag}</td></tr></table>` : imgTag;
         });
 
         // Pass A: Convert video <iframe> embeds AFTER <img> pass so thumbnails are not wrapped in kiriflux-img:
