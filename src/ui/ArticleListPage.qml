@@ -78,7 +78,12 @@ Kirigami.Page {
         
         articleListView.currentIndex = index
         let model = articleListModel.get(index);
-        root.articleViewPage.loadArticle(model);
+        if (articleListModel.continuousFlow) {
+            root.articleViewPage.setActiveArticle(index);
+            root.articleViewPage.scrollToArticleIndex(index);
+        } else {
+            root.articleViewPage.loadArticle(model);
+        }
 
         if (applicationWindow().pageStack.depth < 2) {
             applicationWindow().pageStack.push(root.articleViewPage);
@@ -89,6 +94,15 @@ Kirigami.Page {
         // Automatic Read Marking: On Open
         if (settings.markAsReadOnOpen && model.status === "unread") {
             articleListModel.markAsRead(index, true);
+        }
+    }
+
+    Connections {
+        target: root.articleViewPage
+        function onActiveIndexChanged(idx) {
+            if (idx < 0 || idx >= articleListView.count) return;
+            articleListView.currentIndex = idx;
+            articleListView.positionViewAtIndex(idx, ListView.Contain);
         }
     }
 
@@ -122,6 +136,13 @@ Kirigami.Page {
                     applicationWindow().pageStack.pop();
                 }
                 if (root.articleViewPage) {
+                    root.articleViewPage.clearArticle();
+                }
+            } else if (articleListModel.continuousFlow && root.articleViewPage) {
+                if (articleListModel.count > 0) {
+                    root.articleViewPage.setActiveArticle(0);
+                    root.articleViewPage.scrollToArticleIndex(0);
+                } else {
                     root.articleViewPage.clearArticle();
                 }
             } else {

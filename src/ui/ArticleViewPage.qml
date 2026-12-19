@@ -17,8 +17,15 @@ Kirigami.Page {
 
     // Hint for Kirigami.PageRow (column view)
     Layout.fillWidth: true
-    
-    // Properties populated via loadArticle()
+
+    signal activeIndexChanged(int index)
+
+    // Continuous Flow scroll coordination state
+    property int pendingScrollIndex: -1
+    property bool programmaticScroll: false
+    property bool userScrolled: false
+
+    // Properties populated via loadArticle() / setActiveArticle()
     property string articleTitle: ""
     property string articleContent: ""
     property string feedTitle: ""
@@ -49,13 +56,22 @@ Kirigami.Page {
         return fallback;
     }
 
-    function formatMetadata() {
-        let dateStr = root.publishedAt ? new Date(root.publishedAt).toLocaleString(Qt.locale(), Locale.ShortFormat) : "";
+    function formatMetadata(feedTitle, author, publishedAt) {
+        let fTitle = (feedTitle !== undefined) ? feedTitle : root.feedTitle;
+        let auth = (author !== undefined) ? author : root.author;
+        let pubAt = (publishedAt !== undefined) ? publishedAt : root.publishedAt;
+        let dateStr = pubAt ? new Date(pubAt).toLocaleString(Qt.locale(), Locale.ShortFormat) : "";
         let parts = [];
-        if (root.feedTitle) parts.push(root.feedTitle);
-        if (root.author) parts.push(root.author);
+        if (fTitle) parts.push(fTitle);
+        if (auth) parts.push(auth);
         if (dateStr) parts.push(dateStr);
         return parts.join(" • ");
+    }
+
+    function computeMaxImgWidth(containerWidth) {
+        let w = (containerWidth > 0) ? containerWidth : root.width;
+        let colWidth = Math.min(760, Math.max(100, w - Kirigami.Units.largeSpacing * 4));
+        return Math.max(160, Math.min(colWidth - Kirigami.Units.largeSpacing * 4, 520));
     }
 
     // Hidden TextEdit for clipboard operations
@@ -70,7 +86,18 @@ Kirigami.Page {
         clipboardHelper.copy();
     }
 
-    function loadArticle(article) {
+    function findRowById(id) {
+        if (id === null || id === undefined) return -1;
+        for (let i = 0; i < articleListModel.count; ++i) {
+            if (articleListModel.idAt(i) === id) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    function applyArticleFields(article) {
+        if (!article || article.id === undefined) return false;
         root.articleId = article.id;
         root.articleTitle = article.title || "";
         root.articleContent = article.content || "";
@@ -79,7 +106,55 @@ Kirigami.Page {
         root.publishedAt = article.publishedAt || null;
         root.isUnread = (article.status === "unread");
         root.articleUrl = article.url || "";
+        return true;
+    }
+
+    function loadArticle(article) {
+        if (!applyArticleFields(article)) return;
         updateActiveView();
+    }
+
+    function setActiveArticle(index) {
+        if (index < 0 || index >= articleListModel.count) return;
+        let article = articleListModel.get(index);
+        if (!applyArticleFields(article)) return;
+        if (!articleListModel.continuousFlow) {
+            updateActiveView();
+        }
+    }
+
+    function scrollToArticleIndex(index) {
+        if (index < 0) return;
+        root.pendingScrollIndex = index;
+        root.userScrolled = false;
+        flowScrollTimer.stop();
+        root.programmaticScroll = true;
+        programmaticScrollSettleTimer.restart();
+        Qt.callLater(root.tryApplyPendingScroll);
+    }
+
+    function tryApplyPendingScroll() {
+        if (root.pendingScrollIndex < 0) return;
+        if (!articleListModel.continuousFlow) return;
+        if (continuousFlowLoader.status !== Loader.Ready || !continuousFlowLoader.item) return;
+        let flow = continuousFlowLoader.item.listView;
+        if (!flow || flow.height <= 0 || flow.count <= root.pendingScrollIndex) return;
+
+        let targetIndex = root.pendingScrollIndex;
+        root.pendingScrollIndex = -1;
+        root.programmaticScroll = true;
+        root.userScrolled = false;
+        flowScrollTimer.stop();
+        flow.positionViewAtIndex(targetIndex, ListView.Beginning);
+        programmaticScrollSettleTimer.restart();
+    }
+
+    function markUserScrolled() {
+        programmaticScrollSettleTimer.stop();
+        root.programmaticScroll = false;
+        root.pendingScrollIndex = -1;
+        root.userScrolled = true;
+        flowScrollTimer.restart();
     }
 
     function clearArticle() {
@@ -97,11 +172,43 @@ Kirigami.Page {
         root.isUnread = (modelData.status === "unread");
         if (modelData.content !== undefined && modelData.content !== root.articleContent) {
             root.articleContent = modelData.content;
-            updateActiveView();
+            if (!articleListModel.continuousFlow) {
+                updateActiveView();
+            }
         }
     }
 
-    function resolveImageUrl(rawOrScheme) {
+    function resyncActiveCardMetadata() {
+        if (!articleListModel.continuousFlow) return;
+        if (articleListModel.count === 0) {
+            root.clearArticle();
+            return;
+        }
+        if (root.articleId === null) {
+            return;
+        }
+        let row = root.findRowById(root.articleId);
+        if (row >= 0) {
+            root.setActiveArticle(row);
+            return;
+        }
+        if (continuousFlowLoader.status === Loader.Ready && continuousFlowLoader.item) {
+            let flow = continuousFlowLoader.item.listView;
+            if (flow && flow.height > 0) {
+                let topIndex = flow.indexAt(flow.width / 2, flow.contentY + 24);
+                if (topIndex < 0) topIndex = flow.indexAt(flow.width / 2, flow.contentY + 72);
+                if (topIndex >= 0 && topIndex < articleListModel.count) {
+                    root.setActiveArticle(topIndex);
+                    return;
+                }
+            }
+        }
+        root.setActiveArticle(0);
+    }
+
+    function resolveImageUrl(rawOrScheme, baseUrl) {
+        let effBaseUrl = (baseUrl !== undefined) ? baseUrl : root.articleUrl;
+        if (!rawOrScheme) return "";
         let raw = rawOrScheme.startsWith("kiriflux-img:")
             ? decodeURIComponent(rawOrScheme.slice("kiriflux-img:".length))
             : rawOrScheme;
@@ -110,20 +217,20 @@ Kirigami.Page {
             return raw;
         }
         if (raw.startsWith("//")) {
-            let scheme = (root.articleUrl && root.articleUrl.startsWith("http:")) ? "http:" : "https:";
+            let scheme = (effBaseUrl && effBaseUrl.startsWith("http:")) ? "http:" : "https:";
             return scheme + raw;
         }
-        if (!root.articleUrl) {
+        if (!effBaseUrl) {
             return raw;
         }
         try {
-            return new URL(raw, root.articleUrl).href;
+            return new URL(raw, effBaseUrl).href;
         } catch (e) {
             if (raw.startsWith("/")) {
-                let m = root.articleUrl.match(/^https?:\/\/[^\/]+/i);
+                let m = effBaseUrl.match(/^https?:\/\/[^\/]+/i);
                 return (m ? m[0] : "") + raw;
             }
-            let base = root.articleUrl.replace(/\/[^\/]*$/, "/");
+            let base = effBaseUrl.replace(/\/[^\/]*$/, "/");
             return base + raw;
         }
     }
@@ -133,6 +240,127 @@ Kirigami.Page {
             return "image://kiriflux/img/" + encodeURIComponent(url);
         }
         return url;
+    }
+
+    function formatReaderHtml(html, baseUrl, maxImgWidth) {
+        if (!html) return "<p style='color:#888; text-align:center;'>Select an article to read.</p>";
+        let effBaseUrl = (baseUrl !== undefined) ? baseUrl : root.articleUrl;
+        let effMaxWidth = (maxImgWidth !== undefined && maxImgWidth > 0)
+            ? Math.min(maxImgWidth, 520)
+            : root.computeMaxImgWidth(root.width);
+        return html.replace(/<img([^>]*)>/gi, function(match, attributes) {
+            let srcMatch = attributes.match(/(?:^|\s)src=["']([^"']+)["']/i);
+            let widthMatch = attributes.match(/(?:^|\s)width=["']?(\d+)(?:px)?["']?/i);
+            let heightMatch = attributes.match(/(?:^|\s)height=["']?(\d+)(?:px)?["']?/i);
+            let origWidth = widthMatch ? parseInt(widthMatch[1], 10) : 0;
+            let origHeight = heightMatch ? parseInt(heightMatch[1], 10) : 0;
+            let targetWidth = (origWidth > 0 && origWidth < effMaxWidth) ? origWidth : effMaxWidth;
+            let sizeAttrs = `width="${targetWidth}"`;
+            if (origWidth > 0 && origHeight > 0) {
+                let targetHeight = Math.round(origHeight * targetWidth / origWidth);
+                sizeAttrs += ` height="${targetHeight}"`;
+            }
+            let cleanAttrs = attributes.replace(/(^|\s)(?:width|height)=["'][^"']*["']/gi, "$1");
+            cleanAttrs = cleanAttrs.replace(/(^|\s)(?:width|height)=\d+(?:px)?(?=\s|$)/gi, "$1");
+            let rawSrc = (srcMatch && srcMatch[1]) ? srcMatch[1].replace(/&amp;/gi, "&") : "";
+            let resolvedSrc = rawSrc ? root.resolveImageUrl(rawSrc, effBaseUrl) : "";
+            if (resolvedSrc) {
+                let providerSrc = root.toProviderImageUrl(resolvedSrc);
+                cleanAttrs = cleanAttrs.replace(/(^|\s)src=["'][^"']*["']/i, `$1src="${providerSrc}"`);
+            }
+            let imgTag = `<img ${sizeAttrs} ${cleanAttrs}>`;
+            if (resolvedSrc) {
+                imgTag = `<a href="kiriflux-img:${encodeURIComponent(resolvedSrc)}">${imgTag}</a>`;
+            }
+            return (origWidth > 0 && origWidth <= 64) ? imgTag : `<table align="center" style="margin-top: 12px; margin-bottom: 12px;"><tr><td>${imgTag}</td></tr></table>`;
+        });
+    }
+
+    Timer {
+        id: programmaticScrollSettleTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            if (root.pendingScrollIndex < 0) {
+                root.programmaticScroll = false;
+            }
+        }
+    }
+
+    Timer {
+        id: flowScrollTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            if (!articleListModel.continuousFlow) return;
+            if (continuousFlowLoader.status !== Loader.Ready || !continuousFlowLoader.item) return;
+            if (root.programmaticScroll) return;
+            let flow = continuousFlowLoader.item.listView;
+            if (!flow || flow.count === 0) return;
+
+            let topIndex = flow.indexAt(flow.width / 2, flow.contentY + 24);
+            if (topIndex < 0) {
+                topIndex = flow.indexAt(flow.width / 2, flow.contentY + 72);
+            }
+            if (topIndex >= 0 && !root.programmaticScroll) {
+                root.setActiveArticle(topIndex);
+                root.activeIndexChanged(topIndex);
+                if (root.userScrolled && settings && settings.markAsReadOnScroll && topIndex > 0) {
+                    articleListModel.markReadUpTo(topIndex);
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: articleListModel
+        function onContinuousFlowChanged() {
+            flowScrollTimer.stop();
+            programmaticScrollSettleTimer.stop();
+            root.userScrolled = false;
+            root.programmaticScroll = false;
+            root.pendingScrollIndex = -1;
+
+            if (articleListModel.continuousFlow) {
+                if (root.articleId !== null) {
+                    let idx = root.findRowById(root.articleId);
+                    if (idx >= 0) {
+                        root.scrollToArticleIndex(idx);
+                    } else if (articleListModel.count > 0) {
+                        root.setActiveArticle(0);
+                        root.scrollToArticleIndex(0);
+                    }
+                } else if (articleListModel.count > 0) {
+                    root.setActiveArticle(0);
+                    root.scrollToArticleIndex(0);
+                }
+            } else {
+                if (root.articleId !== null) {
+                    Qt.callLater(function() {
+                        if (articleListModel.continuousFlow || root.articleId === null) return;
+                        let data = articleListModel.getById(root.articleId);
+                        if (data && data.id !== undefined) {
+                            root.loadArticle(data);
+                        }
+                    });
+                }
+            }
+        }
+        function onModelReset() {
+            root.userScrolled = false;
+            flowScrollTimer.stop();
+            Qt.callLater(root.resyncActiveCardMetadata);
+        }
+        function onRowsInserted() {
+            root.userScrolled = false;
+            flowScrollTimer.stop();
+            Qt.callLater(root.resyncActiveCardMetadata);
+        }
+        function onRowsRemoved() {
+            root.userScrolled = false;
+            flowScrollTimer.stop();
+            Qt.callLater(root.resyncActiveCardMetadata);
+        }
     }
 
     QQC2.Popup {
@@ -189,7 +417,7 @@ Kirigami.Page {
             text: contextMenu.isImageLink ? i18n("Copy Image Address") : i18n("Copy Link Address")
             icon.name: "edit-copy-url"
             visible: contextMenu.linkUrl !== ""
-            onTriggered: root.copyToClipboard(contextMenu.isImageLink ? root.resolveImageUrl(contextMenu.linkUrl) : contextMenu.linkUrl)
+            onTriggered: root.copyToClipboard(contextMenu.isImageLink ? root.resolveImageUrl(contextMenu.linkUrl, contextMenu.targetText ? contextMenu.targetText.baseUrl : root.articleUrl) : contextMenu.linkUrl)
         }
         
         QQC2.MenuSeparator { visible: contextMenu.linkUrl !== "" }
@@ -198,7 +426,7 @@ Kirigami.Page {
             text: contextMenu.isImageLink ? i18n("Open Image in Browser") : i18n("Open Link in Browser")
             icon.name: "internet-services"
             visible: contextMenu.linkUrl !== ""
-            onTriggered: Qt.openUrlExternally(contextMenu.isImageLink ? root.resolveImageUrl(contextMenu.linkUrl) : contextMenu.linkUrl)
+            onTriggered: Qt.openUrlExternally(contextMenu.isImageLink ? root.resolveImageUrl(contextMenu.linkUrl, contextMenu.targetText ? contextMenu.targetText.baseUrl : root.articleUrl) : contextMenu.linkUrl)
         }
     }
 
@@ -229,11 +457,112 @@ Kirigami.Page {
         }
     }
 
+    component ReaderArticleBlock : RowLayout {
+        id: articleBlock
+        property string title: ""
+        property string metadata: ""
+        property string html: ""
+        property string articleUrl: ""
+        property int maxImgWidth: 520
+        property bool showBottomSeparator: false
+
+        Layout.fillWidth: true
+        spacing: 0
+
+        Item { Layout.fillWidth: true; Layout.minimumWidth: Kirigami.Units.largeSpacing * 2 }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.maximumWidth: 760
+            spacing: Kirigami.Units.largeSpacing
+
+            ReaderText {
+                text: articleBlock.title
+                font: settings.articleViewTitleFont
+            }
+
+            ReaderText {
+                text: articleBlock.metadata
+                font: settings.articleViewInfoFont
+                opacity: 0.7
+            }
+
+            Kirigami.Separator { Layout.fillWidth: true }
+
+            ReaderText {
+                textFormat: TextEdit.RichText
+                baseUrl: articleBlock.articleUrl
+                font: settings.articleViewTextFont
+                text: root.formatReaderHtml(articleBlock.html, articleBlock.articleUrl, articleBlock.maxImgWidth)
+                onLinkActivated: (link) => {
+                    if (link.startsWith("kiriflux-img:")) {
+                        imageLightbox.imageSource = root.resolveImageUrl(link, articleBlock.articleUrl);
+                        imageLightbox.open();
+                    } else {
+                        Qt.openUrlExternally(link);
+                    }
+                }
+            }
+
+            Kirigami.Separator {
+                Layout.fillWidth: true
+                Layout.topMargin: Kirigami.Units.largeSpacing * 1.5
+                visible: articleBlock.showBottomSeparator
+            }
+        }
+
+        Item { Layout.fillWidth: true; Layout.minimumWidth: Kirigami.Units.largeSpacing * 2 }
+    }
+
     function updateActiveView() {
+        if (articleListModel.continuousFlow) {
+            return;
+        }
         if (settings && settings.useReaderMode && readerModeLoader.item) {
             readerModeLoader.item.updateContent();
         } else if (settings && !settings.useReaderMode && webViewLoader.item) {
             webViewLoader.item.updateContent();
+        }
+    }
+
+    Shortcut {
+        sequence: "Space"
+        enabled: !imageLightbox.opened && root.visible
+        onActivated: {
+            if (articleListModel.continuousFlow && continuousFlowLoader.item) {
+                let flow = continuousFlowLoader.item.listView;
+                if (!flow) return;
+                root.markUserScrolled();
+                let minY = flow.originY;
+                let maxY = flow.originY + Math.max(0, flow.contentHeight - flow.height);
+                flow.contentY = Math.min(maxY, Math.max(minY, flow.contentY + flow.height * 0.85));
+            } else if (settings && settings.useReaderMode && readerModeLoader.item) {
+                let flick = readerModeLoader.item.contentItem;
+                let maxScroll = Math.max(0, flick.contentHeight - flick.height);
+                flick.contentY = Math.min(flick.contentY + flick.height, maxScroll);
+            } else if (settings && !settings.useReaderMode && webViewLoader.item) {
+                webViewLoader.item.runJavaScript("window.scrollBy(0, window.innerHeight);");
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "Shift+Space"
+        enabled: !imageLightbox.opened && root.visible
+        onActivated: {
+            if (articleListModel.continuousFlow && continuousFlowLoader.item) {
+                let flow = continuousFlowLoader.item.listView;
+                if (!flow) return;
+                root.markUserScrolled();
+                let minY = flow.originY;
+                let maxY = flow.originY + Math.max(0, flow.contentHeight - flow.height);
+                flow.contentY = Math.max(minY, Math.min(maxY, flow.contentY - flow.height * 0.85));
+            } else if (settings && settings.useReaderMode && readerModeLoader.item) {
+                let flick = readerModeLoader.item.contentItem;
+                flick.contentY = Math.max(flick.contentY - flick.height, 0);
+            } else if (settings && !settings.useReaderMode && webViewLoader.item) {
+                webViewLoader.item.runJavaScript("window.scrollBy(0, -window.innerHeight);");
+            }
         }
     }
 
@@ -295,122 +624,144 @@ Kirigami.Page {
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
         width: parent.width - Kirigami.Units.largeSpacing * 4
-        visible: root.articleId === null
+        visible: articleListModel.continuousFlow ? (articleListModel.count === 0) : (root.articleId === null)
         icon.name: "news-subscribe"
-        text: i18n("Select an article to read")
+        text: articleListModel.continuousFlow ? i18n("No articles") : i18n("Select an article to read")
+    }
+
+    // ── Continuous Flow Mode (Native Reader Stream) ────────────────────
+    Loader {
+        id: continuousFlowLoader
+        anchors.fill: parent
+        active: articleListModel.continuousFlow
+        visible: articleListModel.continuousFlow && articleListModel.count > 0
+        onLoaded: Qt.callLater(root.tryApplyPendingScroll)
+        sourceComponent: Component {
+            QQC2.ScrollView {
+                id: flowScroll
+                QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+
+                property alias listView: flowListView
+                property int debouncedMaxImgWidth: root.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : root.width)
+
+                Timer {
+                    id: imgWidthDebounceTimer
+                    interval: 150
+                    repeat: false
+                    onTriggered: {
+                        flowScroll.debouncedMaxImgWidth = root.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : root.width);
+                    }
+                }
+
+                Connections {
+                    target: flowScroll.QQC2.ScrollBar.vertical
+                    function onPressedChanged() {
+                        if (flowScroll.QQC2.ScrollBar.vertical && flowScroll.QQC2.ScrollBar.vertical.pressed) {
+                            root.markUserScrolled();
+                        }
+                    }
+                }
+
+                ListView {
+                    id: flowListView
+                    model: articleListModel
+                    spacing: 0
+                    cacheBuffer: 700
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+
+                    onWidthChanged: imgWidthDebounceTimer.restart()
+                    onHeightChanged: Qt.callLater(root.tryApplyPendingScroll)
+                    onCountChanged: Qt.callLater(root.tryApplyPendingScroll)
+
+                    onDraggingChanged: {
+                        if (dragging) {
+                            root.markUserScrolled();
+                        }
+                    }
+                    onFlickingChanged: {
+                        if (flicking) {
+                            root.markUserScrolled();
+                        }
+                    }
+                    onContentYChanged: {
+                        if (!root.programmaticScroll && (dragging || flicking || (flowScroll.QQC2.ScrollBar.vertical && flowScroll.QQC2.ScrollBar.vertical.pressed))) {
+                            root.markUserScrolled();
+                        } else if (!root.programmaticScroll && root.userScrolled) {
+                            flowScrollTimer.restart();
+                        }
+                    }
+
+                    WheelHandler {
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        blocking: false
+                        onWheel: (event) => {
+                            event.accepted = false;
+                            root.markUserScrolled();
+                        }
+                    }
+
+                    delegate: Item {
+                        id: flowDelegate
+                        width: ListView.view ? ListView.view.width : 0
+                        implicitHeight: flowBlock.implicitHeight + Kirigami.Units.largeSpacing * 1.5
+
+                        ReaderArticleBlock {
+                            id: flowBlock
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.topMargin: Kirigami.Units.largeSpacing * 1.5
+                            title: model.title || ""
+                            metadata: root.formatMetadata(model.feedTitle || "", model.author || "", model.publishedAt || null)
+                            html: model.content || ""
+                            articleUrl: model.url || ""
+                            maxImgWidth: flowScroll.debouncedMaxImgWidth
+                            showBottomSeparator: index < (articleListModel.count - 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ── Native Reader Mode (Lightweight, No Chromium) ──────────────────
     Loader {
         id: readerModeLoader
         anchors.fill: parent
-        active: settings ? settings.useReaderMode : false
-        visible: root.articleId !== null
+        active: !articleListModel.continuousFlow && (settings ? settings.useReaderMode : false)
+        visible: !articleListModel.continuousFlow && root.articleId !== null
         sourceComponent: Component {
             QQC2.ScrollView {
                 id: readerScroll
                 QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
                 contentWidth: availableWidth
 
-                function formatReaderHtml(html) {
-                    if (!html) return "<p style='color:#888; text-align:center;'>Select an article to read.</p>";
-                    let colWidth = Math.min(760, Math.max(100, (readerScroll.width > 0 ? readerScroll.width : root.width) - Kirigami.Units.largeSpacing * 4));
-                    let maxImgWidth = Math.max(160, Math.min(colWidth - Kirigami.Units.largeSpacing * 4, 520));
-                    return html.replace(/<img([^>]*)>/gi, function(match, attributes) {
-                        let srcMatch = attributes.match(/(?:^|\s)src=["']([^"']+)["']/i);
-                        let widthMatch = attributes.match(/(?:^|\s)width=["']?(\d+)(?:px)?["']?/i);
-                        let origWidth = widthMatch ? parseInt(widthMatch[1], 10) : 0;
-                        let targetWidth = (origWidth > 0 && origWidth < maxImgWidth) ? origWidth : maxImgWidth;
-                        let cleanAttrs = attributes.replace(/(^|\s)(?:width|height)=["'][^"']*["']/gi, "$1");
-                        let rawSrc = (srcMatch && srcMatch[1]) ? srcMatch[1].replace(/&amp;/gi, "&") : "";
-                        let resolvedSrc = rawSrc ? root.resolveImageUrl(rawSrc) : "";
-                        if (resolvedSrc) {
-                            let providerSrc = root.toProviderImageUrl(resolvedSrc);
-                            cleanAttrs = cleanAttrs.replace(/(^|\s)src=["'][^"']*["']/i, `$1src="${providerSrc}"`);
-                        }
-                        let imgTag = `<img width="${targetWidth}" ${cleanAttrs}>`;
-                        if (resolvedSrc) {
-                            imgTag = `<a href="kiriflux-img:${encodeURIComponent(resolvedSrc)}">${imgTag}</a>`;
-                        }
-                        return (origWidth > 0 && origWidth <= 64) ? imgTag : `<table align="center" style="margin-top: 12px; margin-bottom: 12px;"><tr><td>${imgTag}</td></tr></table>`;
-                    });
-                }
-
                 property var updateContent: function() {
-                    nativeTitle.text = root.articleTitle;
-                    nativeInfo.text = root.formatMetadata();
-                    nativeText.text = formatReaderHtml(root.articleContent);
-                    readerScroll.contentItem.contentY = 0;
+                    if (readerScroll.contentItem) {
+                        readerScroll.contentItem.contentY = 0;
+                    }
                 }
 
                 ColumnLayout {
                     width: readerScroll.availableWidth
                     spacing: Kirigami.Units.largeSpacing
-                    
+
                     Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Item { Layout.fillWidth: true; Layout.minimumWidth: Kirigami.Units.largeSpacing * 2 }
-                        
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: 760
-                            spacing: Kirigami.Units.largeSpacing
-
-                            ReaderText {
-                                id: nativeTitle
-                                font: settings.articleViewTitleFont
-                            }
-                            
-                            ReaderText {
-                                id: nativeInfo
-                                font: settings.articleViewInfoFont
-                                opacity: 0.7
-                            }
-                            
-                            Kirigami.Separator { Layout.fillWidth: true }
-                            
-                            ReaderText {
-                                id: nativeText
-                                textFormat: TextEdit.RichText
-                                baseUrl: root.articleUrl
-                                font: settings.articleViewTextFont
-                                onLinkActivated: (link) => {
-                                    if (link.startsWith("kiriflux-img:")) {
-                                        imageLightbox.imageSource = root.resolveImageUrl(link);
-                                        imageLightbox.open();
-                                    } else {
-                                        Qt.openUrlExternally(link);
-                                    }
-                                }
-                            }
-                            
-                            Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing * 4 }
-                        }
-                        
-                        Item { Layout.fillWidth: true; Layout.minimumWidth: Kirigami.Units.largeSpacing * 2 }
+                    ReaderArticleBlock {
+                        title: root.articleTitle
+                        metadata: root.formatMetadata(root.feedTitle, root.author, root.publishedAt)
+                        html: root.articleContent
+                        articleUrl: root.articleUrl
+                        maxImgWidth: root.computeMaxImgWidth(readerScroll.width)
+                        showBottomSeparator: false
                     }
+
+                    Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing * 4 }
                 }
-                
+
                 Component.onCompleted: updateContent()
-
-                Shortcut {
-                    sequence: "Space"
-                    onActivated: {
-                        let flick = readerScroll.contentItem
-                        let maxScroll = Math.max(0, flick.contentHeight - flick.height)
-                        flick.contentY = Math.min(flick.contentY + flick.height, maxScroll)
-                    }
-                }
-
-                Shortcut {
-                    sequence: "Shift+Space"
-                    onActivated: {
-                        let flick = readerScroll.contentItem
-                        flick.contentY = Math.max(flick.contentY - flick.height, 0)
-                    }
-                }
             }
         }
     }
@@ -419,8 +770,8 @@ Kirigami.Page {
     Loader {
         id: webViewLoader
         anchors.fill: parent
-        active: settings ? !settings.useReaderMode : false
-        visible: root.articleId !== null
+        active: !articleListModel.continuousFlow && (settings ? !settings.useReaderMode : false)
+        visible: !articleListModel.continuousFlow && root.articleId !== null
         sourceComponent: Component {
             WebEngineView {
                 id: articleWebView
@@ -632,7 +983,7 @@ Kirigami.Page {
                     if (!webViewReady) return;
 
                     if (root.articleContent || root.articleTitle) {
-                        let metadata = root.formatMetadata();
+                        let metadata = root.formatMetadata(root.feedTitle, root.author, root.publishedAt);
                         let titleText = root.articleTitle || "";
                         let contentHtml = root.articleContent || "<p>No content available.</p>";
 
@@ -664,11 +1015,6 @@ Kirigami.Page {
                     onTriggered: {
                         articleWebView.loadTemplate();
                     }
-                }
-
-                Shortcut {
-                    sequence: "Space"
-                    onActivated: articleWebView.runJavaScript("window.scrollBy(0, window.innerHeight);")
                 }
             }
         }

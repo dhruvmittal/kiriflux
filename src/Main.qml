@@ -167,6 +167,13 @@ Kirigami.ApplicationWindow {
                 }
             }
 
+            Platform.MenuItem {
+                text: i18n("Continuous Flow")
+                checkable: true
+                checked: articleListModel.continuousFlow
+                onTriggered: articleListModel.toggleContinuousFlow()
+            }
+
             Platform.MenuSeparator {}
 
             Platform.MenuItem {
@@ -248,6 +255,12 @@ Kirigami.ApplicationWindow {
             settings.useReaderMode = !settings.useReaderMode;
             settings.save();
         }
+    }
+
+    Shortcut {
+        sequence: "C"
+        enabled: !settingsDialog.opened && !aboutDialog.opened
+        onActivated: articleListModel.toggleContinuousFlow()
     }
 
     Shortcut {
