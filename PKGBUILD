@@ -5,7 +5,7 @@ pkgver=0.2.0
 pkgrel=1
 pkgdesc="Desktop-first RSS reader for Miniflux built with KDE Kirigami"
 arch=('x86_64')
-url="https://codeberg.org/gnuslashdhruv/kiriflux"
+url="https://github.com/dhruvmittal/kiriflux"
 license=('GPL-3.0-or-later')
 depends=(
   'gcc-libs'
@@ -34,7 +34,7 @@ optdepends=(
 )
 provides=('kiriflux')
 conflicts=('kiriflux')
-source=("$pkgname::git+https://codeberg.org/gnuslashdhruv/kiriflux.git")
+source=("$pkgname::git+https://github.com/dhruvmittal/kiriflux.git")
 sha256sums=('SKIP')
 
 pkgver() {
