@@ -773,15 +773,19 @@ Kirigami.Page {
                                 anchors.margins: 1
                                 spacing: 0
 
-                                Kirigami.ShadowedRectangle {
+                                Rectangle {
                                     Layout.fillWidth: true
                                     implicitHeight: headerBandRow.implicitHeight + Kirigami.Units.mediumSpacing * 2
                                     color: root.flowHeaderBandColor
-                                    corners.topLeftRadius: 9
-                                    corners.topRightRadius: 9
-                                    corners.bottomLeftRadius: 0
-                                    corners.bottomRightRadius: 0
-                                    shadow.size: 0
+                                    radius: 9
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        height: 9
+                                        color: root.flowHeaderBandColor
+                                    }
 
                                     RowLayout {
                                         id: headerBandRow
