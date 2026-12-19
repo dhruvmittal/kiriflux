@@ -37,6 +37,10 @@ Kirigami.Page {
     property bool isUnread: false
     property string articleUrl: ""
     property var articleId: null
+    property string hoveredLinkUrl: ""
+
+    readonly property int maxReaderWidth: 760
+    readonly property int maxMediaWidth: 720
 
     // Avoid WebEngineView.settings shadowing the root context "settings" object
     readonly property var appSettings: settings
@@ -55,6 +59,25 @@ Kirigami.Page {
 
     function colorToCss(c) {
         return "rgba(" + Math.floor(c.r*255) + "," + Math.floor(c.g*255) + "," + Math.floor(c.b*255) + "," + c.a + ")";
+    }
+
+    function colorToHex(c) {
+        let toHex = function(v) {
+            let n = Math.max(0, Math.min(255, Math.round(v * 255)));
+            let s = n.toString(16);
+            return s.length < 2 ? ("0" + s) : s;
+        };
+        return "#" + toHex(c.r) + toHex(c.g) + toHex(c.b);
+    }
+
+    function blendHex(base, overlay, alpha) {
+        let a = Math.max(0, Math.min(1, alpha));
+        return root.colorToHex(Qt.rgba(
+            base.r * (1 - a) + overlay.r * a,
+            base.g * (1 - a) + overlay.g * a,
+            base.b * (1 - a) + overlay.b * a,
+            1.0
+        ));
     }
 
     function fontSizeCss(f, fallback) {
@@ -93,8 +116,8 @@ Kirigami.Page {
 
     function computeMaxImgWidth(containerWidth) {
         let w = (containerWidth > 0) ? containerWidth : root.width;
-        let colWidth = Math.min(760, Math.max(100, w - Kirigami.Units.largeSpacing * 4));
-        return Math.max(160, Math.min(colWidth - Kirigami.Units.largeSpacing * 4, 520));
+        let colWidth = Math.min(root.maxReaderWidth, Math.max(100, w - Kirigami.Units.largeSpacing * 4));
+        return Math.max(160, Math.min(colWidth - Kirigami.Units.largeSpacing * 2, root.maxMediaWidth));
     }
 
     // Hidden TextEdit for clipboard operations
@@ -121,6 +144,7 @@ Kirigami.Page {
 
     function applyArticleFields(article) {
         if (!article || article.id === undefined) return false;
+        root.hoveredLinkUrl = "";
         root.articleId = article.id;
         root.articleTitle = article.title || "";
         root.articleContent = article.content || "";
@@ -212,6 +236,7 @@ Kirigami.Page {
     }
 
     function clearArticle() {
+        root.hoveredLinkUrl = "";
         root.articleId = null;
         root.articleTitle = "";
         root.articleContent = "";
@@ -361,9 +386,121 @@ Kirigami.Page {
         }
     }
 
+    function decodeHtmlEntities(str) {
+        if (!str) return "";
+        return String(str)
+            .replace(/&amp;/gi, "&")
+            .replace(/&lt;/gi, "<")
+            .replace(/&gt;/gi, ">")
+            .replace(/&quot;/gi, "\"")
+            .replace(/&apos;|&#39;/gi, "'")
+            .replace(/&nbsp;/gi, " ")
+            .replace(/&mdash;/gi, "—")
+            .replace(/&ndash;/gi, "–")
+            .replace(/&hellip;/gi, "…")
+            .replace(/&#x([0-9a-f]+);/gi, function(_, hex) { return String.fromCodePoint(parseInt(hex, 16)); })
+            .replace(/&#(\d+);/g, function(_, dec) { return String.fromCodePoint(parseInt(dec, 10)); });
+    }
+
+    function extractArticleImages(html, baseUrl) {
+        if (!html) return [];
+        let effBaseUrl = (baseUrl !== undefined && baseUrl !== null) ? String(baseUrl) : String(root.articleUrl || "");
+        let seen = {};
+        let results = [];
+        let re = /<img([^>]*)>/gi;
+        let m;
+        while ((m = re.exec(html)) !== null) {
+            let attrs = m[1] || "";
+            let rawSrc = root.extractAttr(attrs, "src");
+            if (!rawSrc) continue;
+            let resolvedSrc = root.resolveImageUrl(rawSrc, effBaseUrl);
+            if (!resolvedSrc || seen[resolvedSrc]) continue;
+            if (root.extractYouTubeIdFromThumbUrl(resolvedSrc)) continue;
+            let widthMatch = attrs.match(/(?:^|\s)width=["']?(\d+)(?:px)?["']?/i);
+            let heightMatch = attrs.match(/(?:^|\s)height=["']?(\d+)(?:px)?["']?/i);
+            let w = widthMatch ? parseInt(widthMatch[1], 10) : 0;
+            let h = heightMatch ? parseInt(heightMatch[1], 10) : 0;
+            if ((w > 0 && w <= 64) || (h > 0 && h <= 1)) continue;
+            seen[resolvedSrc] = true;
+            let caption = root.decodeHtmlEntities(root.extractAttr(attrs, "title") || root.extractAttr(attrs, "alt") || "").trim();
+            results.push({ src: resolvedSrc, caption: caption });
+        }
+        return results;
+    }
+
+    function resolveDisplayHoverUrl(link, baseUrl) {
+        if (!link) return "";
+        let s = String(link);
+        if (s.startsWith("kiriflux-img:")) {
+            return root.resolveImageUrl(s, baseUrl);
+        }
+        if (s.startsWith("kiriflux-video:")) {
+            let info = root.parseVideoLink(s);
+            return info ? (info.openUrl || info.embedUrl || "") : "";
+        }
+        return s;
+    }
+
+    function styleReaderRichElements(html) {
+        if (!html) return "";
+        let codeBgHex = root.blendHex(root.themedBgColor, root.themedTextColor, root.isDarkTheme ? 0.09 : 0.06);
+        let quoteBgHex = root.blendHex(root.themedBgColor, root.themedHighlightColor, root.isDarkTheme ? 0.10 : 0.07);
+        let accentHex = root.colorToHex(root.themedHighlightColor);
+        let mutedHex = root.blendHex(root.themedBgColor, root.themedTextColor, 0.78);
+        let tableHeadHex = root.blendHex(root.themedBgColor, root.themedTextColor, root.isDarkTheme ? 0.11 : 0.07);
+        let borderHex = root.blendHex(root.themedBgColor, root.themedTextColor, root.isDarkTheme ? 0.22 : 0.18);
+
+        let out = html;
+
+        // 1. Style article <table> / <th> / <td> BEFORE Kiriflux injects image/video/quote/pre wrapper tables
+        out = out.replace(/<table([^>]*)>/gi, function(match, attrs) {
+            if (/(?:^|\s)border\s*=/i.test(attrs)) return match;
+            return `<table${attrs} border="1" bordercolor="${borderHex}" cellspacing="0" cellpadding="6" style="margin-top: 10px; margin-bottom: 10px; border-collapse: collapse;">`;
+        });
+        out = out.replace(/<th([^>]*)>/gi, function(match, attrs) {
+            if (/(?:^|\s)bgcolor\s*=/i.test(attrs)) return match;
+            return `<th${attrs} bgcolor="${tableHeadHex}" align="left">`;
+        });
+
+        // 2. Wrap <pre> blocks in full-width shaded table (QTextDocument-safe)
+        let preBlocks = [];
+        out = out.replace(/<pre([^>]*)>([\s\S]*?)<\/pre>/gi, function(_, attrs, body) {
+            let token = `<!--KIRIFLUX_PRE_BLOCK_${preBlocks.length}-->`;
+            preBlocks.push(
+                `<table width="100%" cellspacing="0" cellpadding="10" bgcolor="${codeBgHex}" style="margin-top: 10px; margin-bottom: 10px;">`
+                + `<tr><td><pre${attrs} style="font-family: monospace; white-space: pre-wrap;">${body}</pre></td></tr></table>`
+            );
+            return token;
+        });
+
+        // 3. Inline <code> outside <pre>
+        out = out.replace(/<code([^>]*)>/gi, function(match, attrs) {
+            if (/(?:^|\s)style\s*=/i.test(attrs)) return match;
+            return `<code${attrs} style="font-family: monospace; background-color: ${codeBgHex};">`;
+        });
+
+        // 4. Innermost-first <blockquote> wrapping (safe up to 5 nesting levels)
+        for (let depth = 0; depth < 5; ++depth) {
+            let replaced = false;
+            out = out.replace(/<blockquote[^>]*>((?:(?!<blockquote\b)[\s\S])*?)<\/blockquote>/gi, function(_, body) {
+                replaced = true;
+                return `<table width="100%" cellspacing="0" cellpadding="8" style="margin-top: 10px; margin-bottom: 10px;">`
+                    + `<tr><td width="4" bgcolor="${accentHex}"></td>`
+                    + `<td bgcolor="${quoteBgHex}" style="color: ${mutedHex};">${body}</td></tr></table>`;
+            });
+            if (!replaced) break;
+        }
+
+        // Restore protected <pre> blocks
+        for (let i = 0; i < preBlocks.length; ++i) {
+            out = out.replace(`<!--KIRIFLUX_PRE_BLOCK_${i}-->`, function() { return preBlocks[i]; });
+        }
+        return out;
+    }
+
     function buildVideoCardHtml(payload, thumbUrl, labelText, maxWidth) {
         let href = "kiriflux-video:" + encodeURIComponent(JSON.stringify(payload));
-        let cardWidth = Math.max(200, Math.min(maxWidth, 520));
+        let cardWidth = Math.max(200, Math.min(maxWidth, root.maxMediaWidth));
         let safeLabel = root.escapeHtml(labelText || i18n("Play Video"));
         if (thumbUrl) {
             let providerThumb = root.toProviderImageUrl(thumbUrl);
@@ -391,14 +528,29 @@ Kirigami.Page {
         return null;
     }
 
-    function handleReaderLink(link, baseUrl) {
+    function handleReaderLink(link, baseUrl, articleHtml) {
         let s = String(link || "");
         if (s.startsWith("kiriflux-img:")) {
-            imageLightbox.imageSource = root.resolveImageUrl(s, baseUrl);
-            imageLightbox.open();
+            root.hoveredLinkUrl = "";
+            let clickedSrc = root.resolveImageUrl(s, baseUrl);
+            let sourceHtml = (articleHtml !== undefined && articleHtml !== null) ? String(articleHtml) : root.articleContent;
+            let gallery = root.extractArticleImages(sourceHtml, baseUrl);
+            let startIdx = -1;
+            for (let i = 0; i < gallery.length; ++i) {
+                if (gallery[i].src === clickedSrc) {
+                    startIdx = i;
+                    break;
+                }
+            }
+            if (startIdx >= 0) {
+                imageLightbox.openGallery(gallery, startIdx);
+            } else {
+                imageLightbox.openSingle(clickedSrc, "");
+            }
         } else if (s.startsWith("kiriflux-video:")) {
             let info = root.parseVideoLink(s);
             if (info) {
+                root.hoveredLinkUrl = "";
                 videoLightbox.videoKind = info.kind || "iframe";
                 videoLightbox.embedUrl = info.embedUrl || "";
                 videoLightbox.openUrl = info.openUrl || info.embedUrl || "";
@@ -408,6 +560,7 @@ Kirigami.Page {
         } else if (s) {
             let yt = root.extractYouTubeInfo(s);
             if (yt) {
+                root.hoveredLinkUrl = "";
                 videoLightbox.videoKind = "iframe";
                 videoLightbox.embedUrl = yt.embedUrl;
                 videoLightbox.openUrl = yt.openUrl;
@@ -423,7 +576,7 @@ Kirigami.Page {
         if (!html) return "<p style='color:#888; text-align:center;'>Select an article to read.</p>";
         let effBaseUrl = (baseUrl !== undefined) ? baseUrl : root.articleUrl;
         let effMaxWidth = (maxImgWidth !== undefined && maxImgWidth > 0)
-            ? Math.min(maxImgWidth, 520)
+            ? Math.min(maxImgWidth, root.maxMediaWidth)
             : root.computeMaxImgWidth(root.width);
         let videoCards = [];
         let stashVideoCard = function(cardHtml) {
@@ -432,8 +585,11 @@ Kirigami.Page {
             return token;
         };
 
+        // Pass 0 (pre-wrapper): Style article tables, <pre>, inline <code>, and <blockquote>
+        let result = root.styleReaderRichElements(html);
+
         // Pass 1 (pre-<img>): Promote linked YouTube thumbnails (<a href="...youtube..."><img ...></a>)
-        let result = html.replace(/<a([^>]*)>\s*<img([^>]*)>\s*<\/a>/gi, function(match, aAttrs, imgAttrs) {
+        result = result.replace(/<a([^>]*)>\s*<img([^>]*)>\s*<\/a>/gi, function(match, aAttrs, imgAttrs) {
             let rawHref = root.extractAttr(aAttrs, "href");
             if (!rawHref) return match;
             let resolvedHref = root.resolveImageUrl(rawHref, effBaseUrl);
@@ -654,41 +810,9 @@ Kirigami.Page {
         }
     }
 
-    QQC2.Popup {
+    ImageLightbox {
         id: imageLightbox
-        parent: QQC2.Overlay.overlay
-        anchors.centerIn: parent
-        width: parent ? parent.width : root.width
-        height: parent ? parent.height : root.height
-        modal: true
-        focus: true
-        padding: Kirigami.Units.largeSpacing * 2
-        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutside
-        property string imageSource: ""
-
-        background: Rectangle {
-            color: Qt.rgba(0, 0, 0, 0.85)
-            MouseArea {
-                anchors.fill: parent
-                onClicked: imageLightbox.close()
-            }
-        }
-
-        contentItem: Image {
-            source: root.toProviderImageUrl(imageLightbox.imageSource)
-            fillMode: Image.PreserveAspectFit
-            asynchronous: true
-
-            MouseArea {
-                anchors.fill: parent
-                onClicked: imageLightbox.close()
-            }
-
-            QQC2.BusyIndicator {
-                anchors.centerIn: parent
-                running: parent.status === Image.Loading
-            }
-        }
+        imageUrlTransform: root.toProviderImageUrl
     }
 
     QQC2.Popup {
@@ -890,8 +1014,17 @@ Kirigami.Page {
             }
         }
 
+        onLinkHovered: (link) => {
+            root.hoveredLinkUrl = root.resolveDisplayHoverUrl(link, readerText.baseUrl);
+        }
+
         HoverHandler {
             cursorShape: (readerText.linkAt(point.position.x, point.position.y) !== "") ? Qt.PointingHandCursor : Qt.IBeamCursor
+            onHoveredChanged: {
+                if (!hovered) {
+                    root.hoveredLinkUrl = "";
+                }
+            }
         }
     }
 
@@ -901,7 +1034,7 @@ Kirigami.Page {
         property string metadata: ""
         property string html: ""
         property string articleUrl: ""
-        property int maxImgWidth: 520
+        property int maxImgWidth: root.maxMediaWidth
         property bool showBottomSeparator: false
 
         Layout.fillWidth: true
@@ -911,7 +1044,7 @@ Kirigami.Page {
 
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.maximumWidth: 760
+            Layout.maximumWidth: root.maxReaderWidth
             spacing: Kirigami.Units.largeSpacing
 
             ReaderText {
@@ -933,7 +1066,7 @@ Kirigami.Page {
                 font: settings.articleViewTextFont
                 text: root.formatReaderHtml(articleBlock.html, articleBlock.articleUrl, articleBlock.maxImgWidth)
                 onLinkActivated: (link) => {
-                    root.handleReaderLink(link, articleBlock.articleUrl);
+                    root.handleReaderLink(link, articleBlock.articleUrl, articleBlock.html);
                 }
             }
 
@@ -1199,6 +1332,10 @@ Kirigami.Page {
                                 }
                             }
 
+                            HoverHandler {
+                                id: cardHover
+                            }
+
                             ColumnLayout {
                                 id: cardColumn
                                 anchors.left: parent.left
@@ -1289,6 +1426,68 @@ Kirigami.Page {
                                             }
                                         }
                                     }
+
+                                    // Right-edge overlay quick actions on hover (zero width squeeze when idle)
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.rightMargin: Kirigami.Units.largeSpacing * 1.5
+                                        implicitWidth: hoverActionsRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+                                        width: implicitWidth
+                                        height: parent.height - 4
+                                        radius: 6
+                                        color: root.flowHeaderBandColor
+                                        opacity: (cardHover.hovered || hoverActionStar.hovered || hoverActionRead.hovered || hoverActionOpen.hovered) ? 1.0 : 0.0
+                                        visible: opacity > 0
+
+                                        Behavior on opacity {
+                                            NumberAnimation { duration: 120 }
+                                        }
+
+                                        RowLayout {
+                                            id: hoverActionsRow
+                                            anchors.centerIn: parent
+                                            spacing: 2
+
+                                            QQC2.ToolButton {
+                                                id: hoverActionStar
+                                                flat: true
+                                                display: QQC2.AbstractButton.IconOnly
+                                                icon.name: "favorite"
+                                                icon.width: 16
+                                                icon.height: 16
+                                                icon.color: Boolean(model.starred) ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
+                                                QQC2.ToolTip.text: Boolean(model.starred) ? i18n("Unstar") : i18n("Star")
+                                                QQC2.ToolTip.visible: hovered
+                                                onClicked: articleListModel.toggleStarredById(model.id)
+                                            }
+
+                                            QQC2.ToolButton {
+                                                id: hoverActionRead
+                                                flat: true
+                                                display: QQC2.AbstractButton.IconOnly
+                                                icon.name: (model.status === "unread") ? "mail-mark-read" : "mail-mark-unread"
+                                                icon.width: 16
+                                                icon.height: 16
+                                                QQC2.ToolTip.text: (model.status === "unread") ? i18n("Mark Read") : i18n("Mark Unread")
+                                                QQC2.ToolTip.visible: hovered
+                                                onClicked: articleListModel.markAsReadById(model.id, model.status === "unread")
+                                            }
+
+                                            QQC2.ToolButton {
+                                                id: hoverActionOpen
+                                                flat: true
+                                                display: QQC2.AbstractButton.IconOnly
+                                                icon.name: "globe"
+                                                icon.width: 16
+                                                icon.height: 16
+                                                visible: Boolean(model.url)
+                                                QQC2.ToolTip.text: i18n("Open in Browser")
+                                                QQC2.ToolTip.visible: hovered
+                                                onClicked: Qt.openUrlExternally(model.url)
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Kirigami.Separator {
@@ -1312,7 +1511,7 @@ Kirigami.Page {
                                         font: settings.articleViewTextFont
                                         text: root.formatReaderHtml(model.content || "", model.url || "", flowScroll.debouncedMaxImgWidth)
                                         onLinkActivated: (link) => {
-                                            root.handleReaderLink(link, model.url || "");
+                                            root.handleReaderLink(link, model.url || "", model.content || "");
                                         }
                                     }
                                 }
@@ -1336,6 +1535,19 @@ Kirigami.Page {
                 QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
                 contentWidth: availableWidth
 
+                property int debouncedMaxImgWidth: root.computeMaxImgWidth(readerScroll.width)
+
+                Timer {
+                    id: readerImgWidthDebounceTimer
+                    interval: 150
+                    repeat: false
+                    onTriggered: {
+                        readerScroll.debouncedMaxImgWidth = root.computeMaxImgWidth(readerScroll.width);
+                    }
+                }
+
+                onWidthChanged: readerImgWidthDebounceTimer.restart()
+
                 property var updateContent: function() {
                     if (readerScroll.contentItem) {
                         readerScroll.contentItem.contentY = 0;
@@ -1353,7 +1565,7 @@ Kirigami.Page {
                         metadata: root.formatMetadata(root.feedTitle, root.author, root.publishedAt)
                         html: root.articleContent
                         articleUrl: root.articleUrl
-                        maxImgWidth: root.computeMaxImgWidth(readerScroll.width)
+                        maxImgWidth: readerScroll.debouncedMaxImgWidth
                         showBottomSeparator: false
                     }
 
@@ -1380,6 +1592,10 @@ Kirigami.Page {
                 settings.javascriptEnabled: true
                 
                 property bool webViewReady: false
+
+                onLinkHovered: (hoveredUrl) => {
+                    root.hoveredLinkUrl = String(hoveredUrl || "");
+                }
 
                 onNavigationRequested: function(request) {
                     if (request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation) {
@@ -1616,6 +1832,35 @@ Kirigami.Page {
                     }
                 }
             }
+        }
+    }
+
+    // ── Bottom-Left Link Hover URL Pill (click-through) ────────────────
+    Rectangle {
+        id: linkHoverPill
+        z: 20
+        enabled: false
+        visible: root.hoveredLinkUrl !== "" && !imageLightbox.opened && !videoLightbox.opened
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: Kirigami.Units.largeSpacing
+        width: Math.min(root.width - Kirigami.Units.largeSpacing * 4, Math.min(560, linkHoverLabel.implicitWidth + Kirigami.Units.largeSpacing * 2))
+        height: linkHoverLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
+        radius: 5
+        color: root.isDarkTheme ? Qt.rgba(0.11, 0.12, 0.13, 0.94) : Qt.rgba(0.98, 0.98, 0.99, 0.96)
+        border.width: 1
+        border.color: root.flowCardBorderColor
+
+        QQC2.Label {
+            id: linkHoverLabel
+            anchors.fill: parent
+            anchors.leftMargin: Kirigami.Units.largeSpacing
+            anchors.rightMargin: Kirigami.Units.largeSpacing
+            verticalAlignment: Text.AlignVCenter
+            text: root.hoveredLinkUrl
+            elide: Text.ElideMiddle
+            font: settings ? settings.articleViewInfoFont : undefined
+            color: root.themedTextColor
         }
     }
 }

@@ -16,6 +16,7 @@ qt_add_qml_module(kiriflux
         ui/FeedsDrawer.qml
         ui/ArticleListPage.qml
         ui/ArticleViewPage.qml
+        ui/ImageLightbox.qml
 )
 
 qt_add_resources(kiriflux "icons"
