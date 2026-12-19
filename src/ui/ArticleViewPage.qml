@@ -1354,10 +1354,6 @@ Kirigami.Page {
                                 }
                             }
 
-                            HoverHandler {
-                                id: cardHover
-                            }
-
                             ColumnLayout {
                                 id: cardColumn
                                 anchors.left: parent.left
@@ -1367,10 +1363,17 @@ Kirigami.Page {
                                 spacing: 0
 
                                 Rectangle {
+                                    id: headerBand
                                     Layout.fillWidth: true
                                     implicitHeight: headerBandRow.implicitHeight + Kirigami.Units.mediumSpacing * 2
                                     color: root.flowHeaderBandColor
                                     radius: 9
+
+                                    readonly property bool actionsVisible: headerHover.hovered || hoverActionStar.hovered || hoverActionRead.hovered || hoverActionOpen.hovered
+
+                                    HoverHandler {
+                                        id: headerHover
+                                    }
 
                                     Rectangle {
                                         anchors.left: parent.left
@@ -1421,6 +1424,11 @@ Kirigami.Page {
 
                                         RowLayout {
                                             spacing: Kirigami.Units.mediumSpacing
+                                            opacity: headerBand.actionsVisible ? 0.0 : 1.0
+
+                                            Behavior on opacity {
+                                                NumberAnimation { duration: 120 }
+                                            }
 
                                             QQC2.Label {
                                                 text: model.publishedAt ? new Date(model.publishedAt).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
@@ -1449,17 +1457,17 @@ Kirigami.Page {
                                         }
                                     }
 
-                                    // Right-edge overlay quick actions on hover (zero width squeeze when idle)
+                                    // Right-edge overlay quick actions on header hover (cross-fades with date/indicators)
                                     Rectangle {
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
-                                        anchors.rightMargin: Kirigami.Units.largeSpacing * 1.5
+                                        anchors.rightMargin: Kirigami.Units.largeSpacing * 2
                                         implicitWidth: hoverActionsRow.implicitWidth + Kirigami.Units.smallSpacing * 2
                                         width: implicitWidth
                                         height: parent.height - 4
                                         radius: 6
                                         color: root.flowHeaderBandColor
-                                        opacity: (cardHover.hovered || hoverActionStar.hovered || hoverActionRead.hovered || hoverActionOpen.hovered) ? 1.0 : 0.0
+                                        opacity: headerBand.actionsVisible ? 1.0 : 0.0
                                         visible: opacity > 0
 
                                         Behavior on opacity {
