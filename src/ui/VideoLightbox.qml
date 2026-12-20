@@ -127,15 +127,25 @@ QQC2.Popup {
                                 settings.pluginsEnabled: false
                                 settings.playbackRequiresUserGesture: false
                                 settings.fullScreenSupportEnabled: true
-                                url: (videoLightbox.videoKind === "iframe") ? videoLightbox.embedUrl : ""
 
                                 Component.onCompleted: {
+                                    let src = videoLightbox.escapeHtml(videoLightbox.embedUrl);
                                     if (videoLightbox.videoKind === "html5") {
-                                        let src = videoLightbox.escapeHtml(videoLightbox.embedUrl);
                                         let html = "<!DOCTYPE html><html><head><style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;}video{width:100%;height:100%;background:#000;}</style></head><body>"
                                             + "<video controls autoplay playsinline src=\"" + src + "\"></video>"
                                             + "</body></html>";
                                         loadHtml(html, videoLightbox.openUrl || videoLightbox.embedUrl);
+                                    } else {
+                                        // Wrap iframe embeds in a document with an https baseUrl + referrer policy
+                                        // so YouTube receives a valid HTTP Referer (avoids Error 153).
+                                        let html = "<!DOCTYPE html><html><head>"
+                                            + "<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"
+                                            + "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}iframe{border:0;width:100%;height:100%;}</style>"
+                                            + "</head><body>"
+                                            + "<iframe src=\"" + src + "\" referrerpolicy=\"strict-origin-when-cross-origin\" "
+                                            + "allow=\"autoplay; fullscreen; encrypted-media; picture-in-picture\" allowfullscreen></iframe>"
+                                            + "</body></html>";
+                                        loadHtml(html, "https://kiriflux.kde.org/");
                                     }
                                 }
 
