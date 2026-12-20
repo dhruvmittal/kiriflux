@@ -14,6 +14,7 @@ private slots:
     void testModel();
     void testIconRoleAndUpdate();
     void testSyncEngineInjection();
+    void testDebouncedUnreadCountsUpdate();
 };
 
 void FeedListModelTest::initTestCase()
@@ -86,6 +87,30 @@ void FeedListModelTest::testSyncEngineInjection()
     DatabaseManager::instance().saveFeeds({f2});
     emit syncEngine.articlesUpdated(false);
     QCOMPARE(model.rowCount(), 2);
+}
+
+void FeedListModelTest::testDebouncedUnreadCountsUpdate()
+{
+    Feed f2{2, "F2", "u2", "f2", 10, 0, 0, false};
+    DatabaseManager::instance().saveFeeds({f2});
+    Article a3; a3.id = 3; a3.feedId = 2; a3.status = ArticleStatus::Unread;
+    DatabaseManager::instance().saveArticles({a3});
+
+    FeedListModel model;
+    QCOMPARE(model.rowCount(), 2);
+
+    QSignalSpy spy(&model, &FeedListModel::dataChanged);
+    DatabaseManager::instance().markAsRead(1, true);
+    QCOMPARE(spy.count(), 0); // Debounced by 50ms timer
+
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 2000);
+    const auto args = spy.takeFirst();
+    const QModelIndex topLeft = args.at(0).toModelIndex();
+    const QList<int> roles = args.at(2).value<QList<int>>();
+    QCOMPARE(model.data(topLeft, FeedListModel::IdRole).toLongLong(), qint64(1));
+    QCOMPARE(roles, QList<int>{FeedListModel::UnreadCountRole});
+    QCOMPARE(model.data(model.index(0, 0), FeedListModel::UnreadCountRole).toInt(), 1);
+    QCOMPARE(model.data(model.index(1, 0), FeedListModel::UnreadCountRole).toInt(), 1);
 }
 
 QTEST_GUILESS_MAIN(FeedListModelTest)

@@ -15,7 +15,7 @@ ctest --output-on-failure --parallel "$(nproc)"
 cd ..
 
 # Generate coverage report excluding generated files
-gcovr -r . --txt \
+gcovr -r . -f 'src/' -e 'src/main\.cpp$' --txt \
     -e '.*/autogen/.*' \
     -e '.*/build.*/.*' \
     -e '.*qrc_.*' \

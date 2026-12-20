@@ -153,7 +153,7 @@ public:
     }
 };
 
-QByteArray makeEntryJson(qint64 id, qint64 feedId, const QString& title, const QString& status, bool starred, const QString& publishedAt = QStringLiteral("2026-04-07T12:00:00Z"), const QString& content = QStringLiteral("<p>Body</p>"))
+QByteArray makeEntryJson(qint64 id, qint64 feedId, const QString& title, const QString& status, bool starred, const QString& publishedAt = QStringLiteral("2026-04-07T12:00:00Z"), const QString& content = QStringLiteral("<p>Body</p>"), const QString& url = {})
 {
     QJsonObject obj;
     obj[QStringLiteral("id")] = qlonglong(id);
@@ -161,7 +161,7 @@ QByteArray makeEntryJson(qint64 id, qint64 feedId, const QString& title, const Q
     obj[QStringLiteral("title")] = title;
     obj[QStringLiteral("author")] = QStringLiteral("Author");
     obj[QStringLiteral("content")] = content;
-    obj[QStringLiteral("url")] = QStringLiteral("https://example.com/articles/%1").arg(id);
+    obj[QStringLiteral("url")] = url.isEmpty() ? QStringLiteral("https://example.com/articles/%1").arg(id) : url;
     obj[QStringLiteral("published_at")] = publishedAt;
     obj[QStringLiteral("status")] = status;
     obj[QStringLiteral("starred")] = starred;
@@ -224,6 +224,8 @@ private slots:
     void testErrorIsolationCancellationAccountSwitchAndCaptivePortal();
     void testIconsFullContentAndLifecycle();
     void testFetchFullContentAutoAndDedup();
+    void testForceSyncWaitsForInFlightPush();
+    void testClientEdgeCases();
 };
 
 void BatchSyncTest::initTestCase()
@@ -236,6 +238,7 @@ void BatchSyncTest::initTestCase()
 void BatchSyncTest::init()
 {
     DatabaseManager::instance().clearAllData();
+    NetworkManager::instance().clearCache();
     Settings::self()->setApiUrl(QString{});
     Settings::self()->setApiKey(QStringLiteral("test-secret"));
     Settings::self()->setPreFetchImages(false);
@@ -1165,7 +1168,8 @@ void BatchSyncTest::testIconsFullContentAndLifecycle()
     LocalMinifluxStub stub;
     QVERIFY(stub.start());
 
-    stub.handler = [](const HttpRequest& req) -> HttpResponse {
+    bool heroRequested = false;
+    stub.handler = [&stub, &heroRequested](const HttpRequest& req) -> HttpResponse {
         if (req.path == "/v1/categories") return {200, R"([{"id":1,"title":"Tech"}])"};
         if (req.path == "/v1/feeds") {
             return {200, R"([{"id":10,"title":"Feed A","site_url":"https://a.example","feed_url":"https://a.example/rss","category":{"id":1},"icon":{"icon_id":7}}])"};
@@ -1173,11 +1177,16 @@ void BatchSyncTest::testIconsFullContentAndLifecycle()
         if (req.path == "/v1/feeds/10/icon") {
             return {200, R"({"id":7,"data":"image/png;base64,iVBORw0KGgo=","mime_type":"image/png"})"};
         }
+        if (req.path == "/hero.png") {
+            heroRequested = true;
+            return {200, "ok", "image/png"};
+        }
         if (req.path == "/v1/entries" && req.query.queryItemValue("status") == "unread") {
             return {200, makeEntriesPageJson({
                 makeEntryJson(500, 10, QStringLiteral("Hello"), QStringLiteral("unread"), false,
                               QStringLiteral("2026-04-07T12:00:00Z"),
-                              QStringLiteral("<img src=\"/hero.png\">"))
+                              QStringLiteral("<img src=\"/hero.png\">"),
+                              stub.baseUrl() + QStringLiteral("/articles/500"))
             }, 1)};
         }
         if (req.path == "/v1/entries" && req.query.queryItemValue("starred") == "1") {
@@ -1200,9 +1209,6 @@ void BatchSyncTest::testIconsFullContentAndLifecycle()
     QSignalSpy spyIcon(&engine, &SyncEngine::feedIconUpdated);
     QSignalSpy spyContent(&engine, &SyncEngine::articleContentUpdated);
 
-    engine.startIntervalSync();
-    Settings::self()->setSyncInterval(15);
-
     engine.forceSync();
     QVERIFY(spyFinished.wait(3000));
     QCOMPARE(spyFinished.at(0).at(0).toBool(), true);
@@ -1213,6 +1219,8 @@ void BatchSyncTest::testIconsFullContentAndLifecycle()
     }
     QCOMPARE(spyIcon.at(0).at(0).toLongLong(), qint64(10));
     QVERIFY(!DatabaseManager::instance().getFeedIconData(10).isEmpty());
+
+    QTRY_VERIFY_WITH_TIMEOUT(heroRequested && NetworkManager::instance().activePrefetchCount() == 0, 5000);
 
     engine.fetchFullContent(500);
     QVERIFY(spyContent.wait(2000));
@@ -1278,6 +1286,146 @@ void BatchSyncTest::testFetchFullContentAutoAndDedup()
     Settings::self()->setAutoFullContentFeeds({});
     Settings::self()->save();
     engine.shutdown();
+}
+
+void BatchSyncTest::testForceSyncWaitsForInFlightPush()
+{
+    LocalMinifluxStub stub;
+    QVERIFY(stub.start());
+
+    seedBasicFeed(10, 1);
+    DatabaseManager::instance().saveArticles({makeLocalArticle(100, 10, ArticleStatus::Unread, false)});
+    DatabaseManager::instance().markAsRead(100, true); // enqueue pending status='read'
+
+    LocalMinifluxStub::Responder heldPush;
+    bool pullStartedWhilePushHeld = false;
+    bool pushReleased = false;
+
+    stub.asyncHandler = [&](const HttpRequest& req, LocalMinifluxStub::Responder respond) {
+        if (req.method == "PUT" && req.path == "/v1/entries") {
+            heldPush = respond;
+            return;
+        }
+        if (req.method == "GET") {
+            if (!pushReleased) {
+                pullStartedWhilePushHeld = true;
+            }
+            if (req.path == "/v1/categories") respond({200, R"([{"id":1,"title":"Tech"}])"});
+            else if (req.path == "/v1/feeds") respond({200, R"([{"id":10,"title":"Feed 10","category":{"id":1}}])"});
+            else if (req.path == "/v1/entries") respond({200, makeEntriesPageJson({}, 0)});
+            else respond({404, "{}"});
+            return;
+        }
+        respond({404, "{}"});
+    };
+
+    Settings::self()->setApiUrl(stub.baseUrl());
+    SyncEngine engine;
+    engine.setPushDebounceMs(1);
+    QSignalSpy spyFinished(&engine, &SyncEngine::syncFinished);
+
+    // Start standalone push and hold it in flight
+    engine.schedulePush();
+    QTRY_VERIFY_WITH_TIMEOUT(bool(heldPush), 2000);
+
+    // Trigger forceSync() while standalone push is still in flight
+    engine.forceSync();
+    QTest::qWait(50);
+    QVERIFY(!pullStartedWhilePushHeld);
+
+    // Release the push -> pull must then run and finish cleanly
+    pushReleased = true;
+    heldPush({204, {}});
+
+    QVERIFY(spyFinished.wait(3000));
+    QCOMPARE(spyFinished.at(0).at(0).toBool(), true);
+    QVERIFY(!pullStartedWhilePushHeld);
+    QVERIFY(DatabaseManager::instance().getPendingActions().isEmpty());
+    engine.shutdown();
+}
+
+void BatchSyncTest::testClientEdgeCases()
+{
+    LocalMinifluxStub stub;
+    QVERIFY(stub.start());
+
+    MinifluxClient client;
+    QObject ctx;
+
+    // 1. Non-HTTP(S) scheme rejected immediately as terminal error
+    bool schemeCbCalled = false;
+    std::optional<ApiError> schemeErr;
+    client.fetchFeeds(QStringLiteral("ftp://invalid.example"), QStringLiteral("k"), &ctx,
+                      [&](const QList<Feed>&, qint64, const std::optional<ApiError>& err) {
+        schemeCbCalled = true;
+        schemeErr = err;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(schemeCbCalled, 2000);
+    QVERIFY(schemeErr.has_value());
+    QVERIFY(schemeErr->isTerminal);
+
+    // 2. Malformed HTTP 200 JSON shapes handled cleanly; Miniflux "entries": null treated as empty page
+    stub.handler = [](const HttpRequest& req) -> HttpResponse {
+        if (req.path == "/v1/feeds") return {200, R"({})"};
+        if (req.path == "/v1/entries") {
+            if (req.query.hasQueryItem(QStringLiteral("bad"))) {
+                return {200, R"({"total":0})"};
+            }
+            return {200, R"({"total":0,"entries":null})"};
+        }
+        return {404, "{}"};
+    };
+
+    bool feedsErr = false;
+    bool feedsDone = false;
+    client.fetchFeeds(stub.baseUrl(), QStringLiteral("k"), &ctx,
+                      [&](const QList<Feed>&, qint64, const std::optional<ApiError>& err) {
+        feedsErr = err.has_value();
+        feedsDone = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(feedsDone, 2000);
+    QVERIFY(feedsErr);
+
+    bool entriesNullOk = false;
+    bool entriesNullDone = false;
+    client.fetchEntriesPage(stub.baseUrl(), QStringLiteral("k"), QStringLiteral("/v1/entries"), QUrlQuery{}, &ctx,
+                            [&](const EntriesPage& page, const std::optional<ApiError>& err) {
+        entriesNullOk = !err.has_value() && page.entries.isEmpty();
+        entriesNullDone = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(entriesNullDone, 2000);
+    QVERIFY(entriesNullOk);
+
+    bool entriesErr = false;
+    bool entriesDone = false;
+    QUrlQuery badQuery;
+    badQuery.addQueryItem(QStringLiteral("bad"), QStringLiteral("1"));
+    client.fetchEntriesPage(stub.baseUrl(), QStringLiteral("k"), QStringLiteral("/v1/entries"), badQuery, &ctx,
+                            [&](const EntriesPage&, const std::optional<ApiError>& err) {
+        entriesErr = err.has_value();
+        entriesDone = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(entriesDone, 2000);
+    QVERIFY(entriesErr);
+
+    // 3. Destroyed ctx mid-flight suppresses callback and cleans up reply
+    LocalMinifluxStub::Responder heldGet;
+    stub.asyncHandler = [&](const HttpRequest&, LocalMinifluxStub::Responder respond) {
+        heldGet = respond;
+    };
+
+    auto ephemeralCtx = std::make_unique<QObject>();
+    bool cbAfterDestroy = false;
+    QPointer<QNetworkReply> reply = client.fetchFeeds(stub.baseUrl(), QStringLiteral("k"), ephemeralCtx.get(),
+                                                      [&](const QList<Feed>&, qint64, const std::optional<ApiError>&) {
+        cbAfterDestroy = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(bool(heldGet), 2000);
+
+    ephemeralCtx.reset();
+    heldGet({200, "[]"});
+    QTRY_VERIFY_WITH_TIMEOUT(reply.isNull(), 3000);
+    QVERIFY(!cbAfterDestroy);
 }
 
 QTEST_GUILESS_MAIN(BatchSyncTest)

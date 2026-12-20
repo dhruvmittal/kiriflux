@@ -1,6 +1,8 @@
 #include <QtTest>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSqlQuery>
+#include <QTemporaryDir>
 #include "../src/core/DatabaseManager.h"
 
 class DatabaseManagerTest : public QObject
@@ -9,6 +11,8 @@ class DatabaseManagerTest : public QObject
 
 private slots:
     void initTestCase();
+    void init();
+    void cleanupTestCase();
     void testInit();
     void testV2ToV3Migration();
     void testSyncState();
@@ -28,15 +32,29 @@ private slots:
     void testReconciliationAndUnreadCounts();
     void testFts5SearchAndSync();
     void testUnreadArticleIdsOlderThan();
+
+private:
+    QTemporaryDir m_tempDir;
+    QString m_mainDbPath;
 };
 
 void DatabaseManagerTest::initTestCase()
 {
     QStandardPaths::setTestModeEnabled(true);
-    QString dbPath = QDir::tempPath() + "/kiriflux_test.db";
-    QFile::remove(dbPath);
-    QVERIFY(DatabaseManager::instance().initWithPath(dbPath));
+    QVERIFY(m_tempDir.isValid());
+    m_mainDbPath = m_tempDir.filePath(QStringLiteral("kiriflux_test.db"));
+    QVERIFY(DatabaseManager::instance().initWithPath(m_mainDbPath));
     DatabaseManager::instance().clearAllData();
+}
+
+void DatabaseManagerTest::init()
+{
+    DatabaseManager::instance().clearAllData();
+}
+
+void DatabaseManagerTest::cleanupTestCase()
+{
+    DatabaseManager::instance().initWithPath(QStringLiteral(":memory:"));
 }
 
 void DatabaseManagerTest::testInit()
@@ -62,8 +80,13 @@ void DatabaseManagerTest::testInit()
 
 void DatabaseManagerTest::testV2ToV3Migration()
 {
-    const QString v2Path = QDir::tempPath() + QStringLiteral("/kiriflux_v2_migration_test.db");
+    const QString v2Path = m_tempDir.filePath(QStringLiteral("kiriflux_v2_migration_test.db"));
     QFile::remove(v2Path);
+
+    auto restoreMain = qScopeGuard([this]() {
+        DatabaseManager::instance().initWithPath(m_mainDbPath);
+        DatabaseManager::instance().clearAllData();
+    });
 
     // Seed a standalone Schema v2 database on disk
     {
@@ -81,8 +104,8 @@ void DatabaseManagerTest::testV2ToV3Migration()
         QVERIFY(q.exec(QStringLiteral("INSERT INTO categories (id, title) VALUES (1, 'LegacyCat')")));
         QVERIFY(q.exec(QStringLiteral("INSERT INTO feeds (id, title, category_id) VALUES (10, 'LegacyFeed', 1)")));
         QVERIFY(q.exec(QStringLiteral(
-            "INSERT INTO articles (id, feed_id, title, status, starred, published_at) "
-            "VALUES (500, 10, 'LegacyArticle', '0', 1, '2026-04-01T10:00:00Z')")));
+            "INSERT INTO articles (id, feed_id, title, content, status, starred, published_at) "
+            "VALUES (500, 10, 'LegacyArticle', '<p>Legacy searchable body</p>', '0', 1, '2026-04-01T10:00:00Z')")));
         QVERIFY(q.exec(QStringLiteral("PRAGMA user_version = 2")));
         v2Db.close();
     }
@@ -104,15 +127,13 @@ void DatabaseManagerTest::testV2ToV3Migration()
     QCOMPARE(art->status, ArticleStatus::Unread);
     QVERIFY(art->starred);
 
+    // FTS5 backfill populated from migrated article content
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("LegacyArticle")), 1);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("searchable")), 1);
+
     // New tables usable immediately
     DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QStringLiteral("12345"));
     QCOMPARE(DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")), QStringLiteral("12345"));
-
-    // Restore main test DB path
-    const QString mainPath = QDir::tempPath() + QStringLiteral("/kiriflux_test.db");
-    QFile::remove(v2Path);
-    QVERIFY(DatabaseManager::instance().initWithPath(mainPath));
-    DatabaseManager::instance().clearAllData();
 }
 
 void DatabaseManagerTest::testSyncState()
@@ -167,7 +188,9 @@ void DatabaseManagerTest::testFeeds()
 
 void DatabaseManagerTest::testFeedIconsAndMigration()
 {
-    // Feed 101 was saved with iconId = 55 and no icon data yet
+    Feed f1{101, "The Verge", "https://theverge.com", "https://theverge.com/rss", 1, 0, 55, false};
+    DatabaseManager::instance().saveFeeds({f1});
+
     QList<qint64> missing = DatabaseManager::instance().getFeedIdsMissingIcons();
     QCOMPARE(missing, QList<qint64>{101});
 
@@ -193,6 +216,9 @@ void DatabaseManagerTest::testFeedIconsAndMigration()
 
 void DatabaseManagerTest::testArticles()
 {
+    DatabaseManager::instance().saveCategories({{1, "Tech", 0}});
+    DatabaseManager::instance().saveFeeds({{101, "The Verge", "https://theverge.com", "https://theverge.com/rss", 1, 0, 99, false}});
+
     Article a1;
     a1.id = 1001;
     a1.feedId = 101;
@@ -226,6 +252,17 @@ void DatabaseManagerTest::testArticles()
 
 void DatabaseManagerTest::testUnreadArticleIds()
 {
+    DatabaseManager::instance().saveCategories({{1, "Tech", 0}});
+    DatabaseManager::instance().saveFeeds({{101, "The Verge", "https://theverge.com", "https://theverge.com/rss", 1, 0, 99, false}});
+
+    Article a1;
+    a1.id = 1001;
+    a1.feedId = 101;
+    a1.title = "Article 1";
+    a1.status = ArticleStatus::Unread;
+    a1.starred = false;
+    a1.publishedAt = QDateTime::fromString("2026-04-07T12:00:00Z", Qt::ISODate);
+
     Article a2;
     a2.id = 1002;
     a2.feedId = 101;
@@ -233,7 +270,7 @@ void DatabaseManagerTest::testUnreadArticleIds()
     a2.status = ArticleStatus::Read;
     a2.starred = true;
     a2.publishedAt = QDateTime::fromString("2026-04-07T11:00:00Z", Qt::ISODate);
-    DatabaseManager::instance().saveArticles({a2});
+    DatabaseManager::instance().saveArticles({a1, a2});
 
     QCOMPARE(DatabaseManager::instance().getUnreadArticleIds(), QList<qint64>{1001});
     QCOMPARE(DatabaseManager::instance().getUnreadArticleIds(101), QList<qint64>{1001});
@@ -243,6 +280,14 @@ void DatabaseManagerTest::testUnreadArticleIds()
 
 void DatabaseManagerTest::testArticleMutation()
 {
+    Article a1;
+    a1.id = 1001;
+    a1.feedId = 101;
+    a1.title = "Article 1";
+    a1.status = ArticleStatus::Unread;
+    a1.starred = false;
+    DatabaseManager::instance().saveArticles({a1});
+
     DatabaseManager::instance().markAsRead(1001, true);
     auto a = DatabaseManager::instance().getArticleById(1001);
     QCOMPARE(a->status, ArticleStatus::Read);
@@ -258,12 +303,19 @@ void DatabaseManagerTest::testArticleMutation()
 
 void DatabaseManagerTest::testCategoryTitles()
 {
+    DatabaseManager::instance().saveCategories({{1, "Tech", 0}});
+    DatabaseManager::instance().saveFeeds({{101, "The Verge", "https://theverge.com", "https://theverge.com/rss", 1, 0, 99, false}});
     QCOMPARE(DatabaseManager::instance().getCategoryTitle(1), QString("Tech"));
     QCOMPARE(DatabaseManager::instance().getFeedTitle(101), QString("The Verge"));
 }
 
 void DatabaseManagerTest::testClearAllData()
 {
+    DatabaseManager::instance().saveCategories({{1, "Tech", 0}});
+    DatabaseManager::instance().saveFeeds({{101, "The Verge", "https://theverge.com", "https://theverge.com/rss", 1, 0, 0, false}});
+    Article a1; a1.id = 1001; a1.feedId = 101; a1.title = "Article 1";
+    DatabaseManager::instance().saveArticles({a1});
+
     DatabaseManager::instance().setSyncState(QStringLiteral("account_url"), QStringLiteral("https://rss.example.com"));
     DatabaseManager::instance().markAsRead(1001, true);
     QVERIFY(!DatabaseManager::instance().getPendingActions().isEmpty());
@@ -319,8 +371,7 @@ void DatabaseManagerTest::testPurgeOldReadArticles()
 void DatabaseManagerTest::testWelcomeArticle()
 {
     DatabaseManager::instance().clearAllData();
-    QString dbPath = QDir::tempPath() + "/kiriflux_test.db";
-    QVERIFY(DatabaseManager::instance().initWithPath(dbPath));
+    QVERIFY(DatabaseManager::instance().initWithPath(m_mainDbPath));
     
     auto articles = DatabaseManager::instance().getArticles(-1, -1, ArticleStatus::Unread);
     QCOMPARE(articles.size(), 1);
@@ -471,6 +522,17 @@ void DatabaseManagerTest::testSaveArticlesGuardsAndSkipNewRead()
     loaded = DatabaseManager::instance().getArticleById(1001);
     QVERIFY(!loaded->starred);
 
+    // Pending guards MUST also hold under skipNewRead=true (updateOnlyQuery branch)
+    Article guardedSkipUpdate = serverUpdate;
+    guardedSkipUpdate.title = QStringLiteral("Guarded Skip Title");
+    guardedSkipUpdate.status = ArticleStatus::Unread; // blocked by pending status='read'
+    guardedSkipUpdate.starred = true;                  // blocked by pending starred='0'
+    QVERIFY(DatabaseManager::instance().saveArticles({guardedSkipUpdate}, /*skipNewRead=*/true));
+    loaded = DatabaseManager::instance().getArticleById(1001);
+    QCOMPARE(loaded->title, QStringLiteral("Guarded Skip Title"));
+    QCOMPARE(loaded->status, ArticleStatus::Read);
+    QVERIFY(!loaded->starred);
+
     DatabaseManager::instance().clearPendingActions();
     DatabaseManager::instance().markAsRead(1001, false, /*enqueuePending=*/false);
     DatabaseManager::instance().toggleStar(1001, true, /*enqueuePending=*/false);
@@ -542,11 +604,13 @@ void DatabaseManagerTest::testOrphanSafePruning()
     DatabaseManager::instance().markAsRead(1, true);
     DatabaseManager::instance().markAsRead(2, true);
 
-    // Prune f2 -> deletes f2, article 2, and pending action for article 2
+    // Prune f2 -> deletes f2, article 2, its FTS5 entry, and pending action for article 2
     DatabaseManager::instance().saveFeeds({f1}, /*pruneMissing=*/true);
     QCOMPARE(DatabaseManager::instance().getAllFeeds().size(), 1);
     QVERIFY(DatabaseManager::instance().getArticleById(1).has_value());
     QVERIFY(!DatabaseManager::instance().getArticleById(2).has_value());
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("A1")), 1);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("A2")), 0);
     const auto remainingActions = DatabaseManager::instance().getPendingActions();
     QCOMPARE(remainingActions.size(), 1);
     QCOMPARE(remainingActions.first().entryId, qint64(1));

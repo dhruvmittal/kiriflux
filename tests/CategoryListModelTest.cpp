@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QSignalSpy>
 #include "../src/core/CategoryListModel.h"
 #include "../src/core/DatabaseManager.h"
 #include "../src/core/SyncEngine.h"
@@ -13,6 +14,7 @@ private slots:
     void testModel();
     void testLargeIdNavigation();
     void testSyncEngineInjection();
+    void testDebouncedUnreadCountsUpdate();
 };
 
 void CategoryListModelTest::initTestCase()
@@ -70,6 +72,33 @@ void CategoryListModelTest::testSyncEngineInjection()
     DatabaseManager::instance().saveCategories({c3});
     emit syncEngine.articlesUpdated(false);
     QCOMPARE(model.rowCount(), 3);
+}
+
+void CategoryListModelTest::testDebouncedUnreadCountsUpdate()
+{
+    Feed f1{10, "F1", "u1", "f1", 1, 0, 0, false};
+    Feed f2{20, "F2", "u2", "f2", 3000000000LL, 0, 0, false};
+    DatabaseManager::instance().saveFeeds({f1, f2});
+    Article a1; a1.id = 1; a1.feedId = 10; a1.status = ArticleStatus::Unread;
+    Article a2; a2.id = 2; a2.feedId = 10; a2.status = ArticleStatus::Unread;
+    Article a3; a3.id = 3; a3.feedId = 20; a3.status = ArticleStatus::Unread;
+    DatabaseManager::instance().saveArticles({a1, a2, a3});
+
+    CategoryListModel model;
+    QCOMPARE(model.rowCount(), 2);
+
+    QSignalSpy spy(&model, &CategoryListModel::dataChanged);
+    DatabaseManager::instance().markAsRead(1, true);
+    QCOMPARE(spy.count(), 0); // Debounced by 50ms timer
+
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 2000);
+    const auto args = spy.takeFirst();
+    const QModelIndex topLeft = args.at(0).toModelIndex();
+    const QList<int> roles = args.at(2).value<QList<int>>();
+    QCOMPARE(model.data(topLeft, CategoryListModel::IdRole).toLongLong(), qint64(1));
+    QCOMPARE(roles, QList<int>{CategoryListModel::UnreadCountRole});
+    QCOMPARE(model.data(model.index(0, 0), CategoryListModel::UnreadCountRole).toInt(), 1);
+    QCOMPARE(model.data(model.index(1, 0), CategoryListModel::UnreadCountRole).toInt(), 1);
 }
 
 QTEST_GUILESS_MAIN(CategoryListModelTest)

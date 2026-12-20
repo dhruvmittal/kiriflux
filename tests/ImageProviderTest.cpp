@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
+#include <QAbstractNetworkCache>
 #include <QBuffer>
 #include <QDir>
 #include <QGuiApplication>
@@ -63,6 +64,7 @@ public:
         : QObject(parent)
         , m_pngBytes(makePngBytes(4, 4, Qt::darkGreen))
         , m_largePngBytes(makeLargePngBytes(512, 512))
+        , m_widePngBytes(makePngBytes(400, 200, Qt::magenta))
     {
         connect(&m_server, &QTcpServer::newConnection, this, &LoopbackImageServer::onNewConnection);
     }
@@ -133,6 +135,8 @@ private slots:
                     sendResponse("200 OK", "image/png", m_pngBytes);
                 } else if (target.startsWith(QLatin1String("/large/"))) {
                     sendResponse("200 OK", "image/png", m_largePngBytes);
+                } else if (target.startsWith(QLatin1String("/wide/"))) {
+                    sendResponse("200 OK", "image/png", m_widePngBytes);
                 } else if (target.startsWith(QLatin1String("/encoded/"))) {
                     lastEncodedTarget = target;
                     sendResponse("200 OK", "image/png", m_pngBytes);
@@ -158,6 +162,7 @@ private:
     QTcpServer m_server;
     QByteArray m_pngBytes;
     QByteArray m_largePngBytes;
+    QByteArray m_widePngBytes;
 };
 
 struct ResponseResult
@@ -248,6 +253,11 @@ private slots:
         DatabaseManager::instance().saveFeedIcon(102, QStringLiteral("data:image/svg+xml;base64,") + QString::fromLatin1(svg.toBase64()));
 
         DatabaseManager::instance().saveFeedIcon(103, QStringLiteral("data:image/png;base64,!!!notbase64!!!"));
+    }
+
+    void init()
+    {
+        NetworkManager::instance().clearCache();
     }
 
     void cleanupTestCase()
@@ -379,8 +389,10 @@ private slots:
 
         NetworkManager::instance().prefetchUrl(okUrl);
         QTRY_COMPARE_WITH_TIMEOUT(m_server->okHitCount, 1, 5000);
-        // Allow QNetworkReply::finished + QNetworkDiskCache write to settle on main thread
-        QTest::qWait(80);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            NetworkManager::instance().activePrefetchCount() == 0
+            && NetworkManager::instance().cache()->metaData(okUrl).isValid(),
+            5000);
 
         QThread worker;
         worker.start();
@@ -404,22 +416,30 @@ private slots:
 
         auto cancelledFinished = std::make_shared<std::atomic<int>>(0);
         auto doubleFinished = std::make_shared<std::atomic<int>>(0);
+        auto immediateBadState = std::make_shared<std::atomic<int>>(0);
 
-        QMetaObject::invokeMethod(worker.eventDispatcher(), [this, cancelledFinished, doubleFinished]() {
+        QMetaObject::invokeMethod(worker.eventDispatcher(), [this, cancelledFinished, doubleFinished, immediateBadState]() {
             // 25 cancelled responses (12 immediate, 13 delayed)
             for (int i = 0; i < 25; ++i) {
                 QQuickImageResponse *resp = m_provider.requestImageResponse(
                     encodeImgId(m_server->urlString(QStringLiteral("/slow/%1.png").arg(i))), QSize());
                 auto fired = std::make_shared<int>(0);
-                QObject::connect(resp, &QQuickImageResponse::finished, resp, [resp, cancelledFinished, doubleFinished, fired]() {
+                const bool isImmediate = (i < 12);
+                QObject::connect(resp, &QQuickImageResponse::finished, resp, [resp, cancelledFinished, doubleFinished, immediateBadState, fired, isImmediate]() {
                     (*fired)++;
                     if (*fired > 1) {
                         doubleFinished->fetch_add(1);
                     }
+                    if (isImmediate) {
+                        std::unique_ptr<QQuickTextureFactory> factory(resp->textureFactory());
+                        if (factory != nullptr || !resp->errorString().isEmpty()) {
+                            immediateBadState->fetch_add(1);
+                        }
+                    }
                     cancelledFinished->fetch_add(1);
                     resp->deleteLater();
                 });
-                if (i < 12) {
+                if (isImmediate) {
                     resp->cancel();
                 } else {
                     QPointer<QQuickImageResponse> ptr(resp);
@@ -447,8 +467,10 @@ private slots:
         }, Qt::QueuedConnection);
 
         QTRY_COMPARE_WITH_TIMEOUT(cancelledFinished->load(), 25, 10000);
-        QTest::qWait(150); // Let any in-flight /slow replies & aborts finish cleanly on main + worker threads
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QTest::qWait(100); // Let any in-flight /slow replies & aborts finish cleanly on main + worker threads
         QCOMPARE(doubleFinished->load(), 0);
+        QCOMPARE(immediateBadState->load(), 0);
 
         worker.quit();
         QVERIFY(worker.wait(3000));
@@ -656,6 +678,16 @@ private slots:
         QVERIFY(smallRes.hasFactory);
         QVERIFY(smallRes.errorString.isEmpty());
         QCOMPARE(smallRes.imageSize, QSize(4, 4));
+
+        // Non-square aspect ratio preservation: 400x200 downscaled with maxw=200 -> 200x100
+        const QString wideUrl = m_server->urlString(QStringLiteral("/wide/aspect.png"));
+        const QString wideId = QStringLiteral("img/maxw=200/") + QString::fromUtf8(QUrl::toPercentEncoding(wideUrl));
+        const ResponseResult wideRes = runSingleOnThread(QThread::currentThread(), wideId);
+        QVERIFY(wideRes.finished);
+        QCOMPARE(wideRes.finishCount, 1);
+        QVERIFY(wideRes.hasFactory);
+        QVERIFY(wideRes.errorString.isEmpty());
+        QCOMPARE(wideRes.imageSize, QSize(200, 100));
     }
 
     void testInvalidRoutesAndSchemes()

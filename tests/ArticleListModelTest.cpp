@@ -11,6 +11,7 @@ class ArticleListModelTest : public QObject
 private slots:
     void initTestCase();
     void init();
+    void cleanupTestCase();
     void testInitialState();
     void testFilter();
     void testCurrentFeed();
@@ -51,7 +52,20 @@ void ArticleListModelTest::initTestCase()
 
 void ArticleListModelTest::init()
 {
+    Settings::self()->setDefaults();
+    Settings::self()->setLazyLoadingEnabled(false);
+    Settings::self()->setLazyLoadingBatchSize(50);
+    Settings::self()->setFilterMode(QStringLiteral("all"));
+    Settings::self()->setContinuousFlowScopes({});
+    Settings::self()->setAutoFullContentFeeds({});
+    Settings::self()->save();
     seedData();
+}
+
+void ArticleListModelTest::cleanupTestCase()
+{
+    const QString cfg = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/kirifluxrc");
+    QFile::remove(cfg);
 }
 
 void ArticleListModelTest::seedData()
@@ -120,10 +134,19 @@ void ArticleListModelTest::testToggleStarred()
 {
     ArticleListModel model;
     model.setFilterMode("all");
+    const qint64 id = model.idAt(0);
+    const bool origStarred = model.data(model.index(0, 0), ArticleListModel::StarredRole).toBool();
     QSignalSpy spy(&model, &ArticleListModel::dataChanged);
-    
-    model.toggleStarred(0); // Toggle whoever is first
+
+    model.toggleStarred(0);
     QCOMPARE(spy.count(), 1);
+    QCOMPARE(model.data(model.index(0, 0), ArticleListModel::StarredRole).toBool(), !origStarred);
+    QCOMPARE(DatabaseManager::instance().getArticleById(id)->starred, !origStarred);
+
+    model.toggleStarred(0);
+    QCOMPARE(spy.count(), 2);
+    QCOMPARE(model.data(model.index(0, 0), ArticleListModel::StarredRole).toBool(), origStarred);
+    QCOMPARE(DatabaseManager::instance().getArticleById(id)->starred, origStarred);
 }
 
 void ArticleListModelTest::testGetMap()
@@ -131,8 +154,11 @@ void ArticleListModelTest::testGetMap()
     ArticleListModel model;
     model.setFilterMode("all");
     QVariantMap map = model.get(0);
-    QVERIFY(map.contains("id"));
-    QVERIFY(map.contains("title"));
+    QVERIFY(!map.isEmpty());
+    QCOMPARE(map.value(QStringLiteral("id")).toLongLong(), model.idAt(0));
+    QCOMPARE(map.value(QStringLiteral("title")).toString(), model.data(model.index(0, 0), ArticleListModel::TitleRole).toString());
+    QVERIFY(model.get(-1).isEmpty());
+    QVERIFY(model.get(999).isEmpty());
 }
 
 void ArticleListModelTest::testCurrentFeed()
@@ -291,21 +317,45 @@ void ArticleListModelTest::testCategoryFilter()
 void ArticleListModelTest::testArticleContentUpdated()
 {
     ArticleListModel model;
+    model.setFilterMode(QStringLiteral("all"));
+    int a1Row = -1;
+    for (int i = 0; i < model.rowCount(); ++i) {
+        if (model.idAt(i) == 1) {
+            a1Row = i;
+            break;
+        }
+    }
+    QVERIFY(a1Row != -1);
+
     QSignalSpy dataSpy(&model, &ArticleListModel::dataChanged);
-    
-    // Modify DB behind the model's back
-    DatabaseManager::instance().markAsRead(1, true); // Change status or content
-    
-    model.onArticleContentUpdated(1); // Simulate SyncEngine emitting this for A1
-    
+    const QString fullContent = QStringLiteral("<p>Fetched full body content</p>");
+    DatabaseManager::instance().updateArticleContent(1, fullContent);
+    model.onArticleContentUpdated(1);
+
     QCOMPARE(dataSpy.count(), 1);
+    QCOMPARE(model.data(model.index(a1Row, 0), ArticleListModel::ContentRole).toString(), fullContent);
 }
 
 void ArticleListModelTest::testDataRoles()
 {
+    Feed f10{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0, 77, false};
+    DatabaseManager::instance().saveFeeds({f10});
+    DatabaseManager::instance().saveFeedIcon(10, QStringLiteral("image/png;base64,AA=="));
+
+    const QDateTime pub = QDateTime::fromString(QStringLiteral("2026-04-07T12:00:00Z"), Qt::ISODate);
+    Article a1;
+    a1.id = 1; a1.feedId = 10; a1.title = QStringLiteral("A1");
+    a1.author = QStringLiteral("Alice");
+    a1.content = QStringLiteral("<p>Hello</p>");
+    a1.url = QStringLiteral("https://example.com/a1");
+    a1.publishedAt = pub;
+    a1.status = ArticleStatus::Unread;
+    a1.starred = true;
+    DatabaseManager::instance().saveArticles({a1});
+
     ArticleListModel model;
     model.setFilterMode("all");
-    
+
     QModelIndex idx;
     for (int i = 0; i < model.rowCount(); ++i) {
         if (model.data(model.index(i, 0), ArticleListModel::IdRole).toLongLong() == 1) {
@@ -314,14 +364,24 @@ void ArticleListModelTest::testDataRoles()
         }
     }
     QVERIFY(idx.isValid());
-    
-    // Test Qt::DisplayRole
+
+    QCOMPARE(model.data(idx, ArticleListModel::IdRole).toLongLong(), qint64(1));
+    QCOMPARE(model.data(idx, ArticleListModel::FeedIdRole).toLongLong(), qint64(10));
+    QCOMPARE(model.data(idx, ArticleListModel::TitleRole).toString(), QStringLiteral("A1"));
+    QCOMPARE(model.data(idx, ArticleListModel::AuthorRole).toString(), QStringLiteral("Alice"));
+    QCOMPARE(model.data(idx, ArticleListModel::ContentRole).toString(), QStringLiteral("<p>Hello</p>"));
+    QCOMPARE(model.data(idx, ArticleListModel::UrlRole).toString(), QStringLiteral("https://example.com/a1"));
+    QCOMPARE(model.data(idx, ArticleListModel::PublishedAtRole).toDateTime(), pub);
+    QCOMPARE(model.data(idx, ArticleListModel::StatusRole).toString(), QStringLiteral("unread"));
+    QCOMPARE(model.data(idx, ArticleListModel::StarredRole).toBool(), true);
+    QCOMPARE(model.data(idx, ArticleListModel::FeedTitleRole).toString(), QStringLiteral("F10"));
+    QCOMPARE(model.data(idx, ArticleListModel::FeedSiteUrlRole).toString(), QStringLiteral("u10"));
+    QCOMPARE(model.data(idx, ArticleListModel::FeedIconIdRole).toLongLong(), qint64(77));
+    QCOMPARE(model.data(idx, ArticleListModel::FeedHasIconRole).toBool(), true);
     QCOMPARE(model.data(idx, Qt::DisplayRole).toString(), QStringLiteral("A1"));
-    
-    // Test invalid role
+
+    // Invalid role and invalid index
     QVERIFY(!model.data(idx, 9999).isValid());
-    
-    // Test invalid index
     QVERIFY(!model.data(model.index(999, 0), Qt::DisplayRole).isValid());
 }
 
@@ -484,6 +544,20 @@ void ArticleListModelTest::testBackgroundRefreshEvaporationGuard()
     model.refresh(true);
     QCOMPARE(model.rowCount(), 1);
     QCOMPARE(model.idAt(0), qint64(3));
+
+    // Tail Evaporation Guard: locally-read oldest item survives refresh(false) while server-read tail item is removed
+    Article a4; a4.id = 4; a4.feedId = 10; a4.title = "A4"; a4.status = ArticleStatus::Unread; a4.publishedAt = base.addSecs(5);
+    Article a5; a5.id = 5; a5.feedId = 10; a5.title = "A5"; a5.status = ArticleStatus::Unread; a5.publishedAt = base.addSecs(1);
+    DatabaseManager::instance().saveArticles({a4, a5});
+    model.refresh(true);
+    QCOMPARE(model.rowCount(), 3); // A3, A4, A5
+
+    model.markAsReadById(5, true);                  // locally read tail item
+    DatabaseManager::instance().markAsRead(4, true, false); // server-read tail item
+    model.refresh(false);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(model.idAt(0), qint64(3));
+    QCOMPARE(model.idAt(1), qint64(5));
 }
 
 void ArticleListModelTest::testPrunedCurrentFeedResets()
@@ -815,6 +889,39 @@ void ArticleListModelTest::testMarkOlderThanAndUndo()
     QCOMPARE(bulkSpy.at(0).at(0).toInt(), 1);
     QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Read);
     QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Unread);
+
+    // Active-scope markScopeOlderThanDays under lazy loading with injected SyncEngine
+    QList<Article> extra;
+    for (int i = 10; i <= 22; ++i) {
+        Article a;
+        a.id = i;
+        a.feedId = 1;
+        a.title = QStringLiteral("Old F1 %1").arg(i);
+        a.status = ArticleStatus::Unread;
+        a.publishedAt = now.addDays(-10).addSecs(-i);
+        extra.append(a);
+    }
+    DatabaseManager::instance().saveArticles(extra);
+    Settings::self()->setLazyLoadingEnabled(true);
+    Settings::self()->setLazyLoadingBatchSize(10);
+
+    SyncEngine syncEngine;
+    ArticleListModel lazyModel(&syncEngine);
+    lazyModel.setFilterMode(QStringLiteral("unread"));
+    lazyModel.setCurrentFeedId(1);
+    QCOMPARE(lazyModel.rowCount(), 10);
+    QVERIFY(lazyModel.canFetchMore(QModelIndex()));
+
+    QSignalSpy lazyBulkSpy(&lazyModel, &ArticleListModel::bulkMarkedRead);
+    lazyModel.markScopeOlderThanDays(1, -1, 7);
+    QCOMPARE(lazyBulkSpy.count(), 1);
+    QCOMPARE(lazyBulkSpy.at(0).at(0).toInt(), 14); // #2 + 13 extra old articles
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds(1), QList<qint64>{1});
+    // In-memory loaded rows that were older than 7d must reflect StatusRole == "read"
+    QCOMPARE(lazyModel.data(lazyModel.index(0, 0), ArticleListModel::StatusRole).toString(), QStringLiteral("unread"));
+    for (int i = 1; i < lazyModel.rowCount(); ++i) {
+        QCOMPARE(lazyModel.data(lazyModel.index(i, 0), ArticleListModel::StatusRole).toString(), QStringLiteral("read"));
+    }
 }
 
 void ArticleListModelTest::testAutoFullContentFeeds()
