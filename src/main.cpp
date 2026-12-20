@@ -50,9 +50,9 @@ int main(int argc, char *argv[])
         i18n("A desktop-first RSS reader for Miniflux"),
         KAboutLicense::GPL_V3,
         i18n("© 2026 Kiriflux Contributors"));
-    about.addAuthor(i18n("Kiriflux Team"), QString(), QString(), QStringLiteral("https://codeberg.org/gnuslashdhruv/kiriflux"));
-    about.setHomepage(QStringLiteral("https://codeberg.org/gnuslashdhruv/kiriflux"));
-    about.setBugAddress(QByteArrayLiteral("https://codeberg.org/gnuslashdhruv/kiriflux/issues"));
+    about.addAuthor(i18n("Kiriflux Team"), QString(), QString(), QStringLiteral("https://github.com/dhruvmittal/kiriflux"));
+    about.setHomepage(QStringLiteral("https://github.com/dhruvmittal/kiriflux"));
+    about.setBugAddress(QByteArrayLiteral("https://github.com/dhruvmittal/kiriflux/issues"));
     about.setDesktopFileName(QStringLiteral("org.kde.kiriflux"));
     KAboutData::setApplicationData(about);
     
