@@ -1,4 +1,4 @@
-# Maintainer: Dhruv <gnuslashdhruv@codeberg.org>
+# Maintainer: Dhruv <https://github.com/dhruvmittal>
 
 pkgname=kiriflux-git
 pkgver=0.2.0
