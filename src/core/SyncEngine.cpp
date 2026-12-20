@@ -315,39 +315,16 @@ void SyncEngine::resetAndResync()
     emit syncStatusChanged();
     emit syncStarted();
 
-    const QPointer<QNetworkReply> catReply = m_client->fetchCategories(
-        apiUrl, apiKey, this,
-        [this, syncGen, apiUrl, apiKey](const QList<Category>& categories, qint64 serverEpoch, const std::optional<ApiError>& err) {
-            if (syncGen != m_syncGen) {
-                return;
-            }
-            if (err) {
-                finishSyncError(*err);
-                return;
-            }
-            m_syncStartServerEpoch = (serverEpoch > 0) ? serverEpoch : QDateTime::currentSecsSinceEpoch();
-
-            const QPointer<QNetworkReply> feedsReply = m_client->fetchFeeds(
-                apiUrl, apiKey, this,
-                [this, syncGen, categories](const QList<Feed>& feeds, qint64 /*serverEpoch*/, const std::optional<ApiError>& feedErr) {
-                    if (syncGen != m_syncGen) {
-                        return;
-                    }
-                    if (feedErr) {
-                        finishSyncError(*feedErr);
-                        return;
-                    }
-
-                    // Auth succeeded; now safely wipe local cache and bootstrap fresh.
-                    DatabaseManager::instance().clearAllData();
-                    DatabaseManager::instance().saveCategories(categories, true);
-                    DatabaseManager::instance().saveFeeds(feeds, true);
-                    m_hasChanges = true;
-                    startBootstrap(syncGen);
-                });
-            trackReply(m_syncReplies, feedsReply);
+    fetchCategoriesAndFeeds(
+        syncGen, apiUrl, apiKey,
+        [this, syncGen](const QList<Category>& categories, const QList<Feed>& feeds) {
+            // Auth succeeded; now safely wipe local cache and bootstrap fresh.
+            DatabaseManager::instance().clearAllData();
+            DatabaseManager::instance().saveCategories(categories, true);
+            DatabaseManager::instance().saveFeeds(feeds, true);
+            m_hasChanges = true;
+            startBootstrap(syncGen);
         });
-    trackReply(m_syncReplies, catReply);
 }
 
 void SyncEngine::performSync()
@@ -492,27 +469,10 @@ void SyncEngine::processNextStatusChunk(quint64 pushGen, bool isSyncPhase, quint
             }
 
             if (err) {
-                if (err->isTerminal) {
+                handlePushError(*err, isSyncPhase, /*treat404AsTerminal=*/false, [this, pushGen, isSyncPhase, syncGen, batch]() {
                     DatabaseManager::instance().deletePendingActions(batch.actions);
                     processNextStatusChunk(pushGen, isSyncPhase, syncGen);
-                    return;
-                }
-
-                m_pushInFlight = false;
-                m_pushOwnedBySync = false;
-                if (err->isAuthError) {
-                    if (isSyncPhase) {
-                        finishSyncError(*err);
-                    } else {
-                        emitError(err->message);
-                    }
-                    return;
-                }
-
-                // Transient error: keep rows in pending_actions and stop push
-                if (isSyncPhase) {
-                    finishSyncError(*err);
-                }
+                });
                 return;
             }
 
@@ -552,26 +512,10 @@ void SyncEngine::processNextStarredAction(quint64 pushGen, bool isSyncPhase, qui
             }
 
             if (err) {
-                if (err->httpStatus == 404 || err->isTerminal) {
+                handlePushError(*err, isSyncPhase, /*treat404AsTerminal=*/true, [this, pushGen, isSyncPhase, syncGen, action]() {
                     DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
                     processNextStarredAction(pushGen, isSyncPhase, syncGen);
-                    return;
-                }
-
-                m_pushInFlight = false;
-                m_pushOwnedBySync = false;
-                if (err->isAuthError) {
-                    if (isSyncPhase) {
-                        finishSyncError(*err);
-                    } else {
-                        emitError(err->message);
-                    }
-                    return;
-                }
-
-                if (isSyncPhase) {
-                    finishSyncError(*err);
-                }
+                });
                 return;
             }
 
@@ -590,26 +534,10 @@ void SyncEngine::processNextStarredAction(quint64 pushGen, bool isSyncPhase, qui
                     }
 
                     if (toggleErr) {
-                        if (toggleErr->isTerminal) {
+                        handlePushError(*toggleErr, isSyncPhase, /*treat404AsTerminal=*/false, [this, pushGen, isSyncPhase, syncGen, action]() {
                             DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
                             processNextStarredAction(pushGen, isSyncPhase, syncGen);
-                            return;
-                        }
-
-                        m_pushInFlight = false;
-                        m_pushOwnedBySync = false;
-                        if (toggleErr->isAuthError) {
-                            if (isSyncPhase) {
-                                finishSyncError(*toggleErr);
-                            } else {
-                                emitError(toggleErr->message);
-                            }
-                            return;
-                        }
-
-                        if (isSyncPhase) {
-                            finishSyncError(*toggleErr);
-                        }
+                        });
                         return;
                     }
 
@@ -683,18 +611,27 @@ void SyncEngine::finishPushPass(bool isSyncPhase, quint64 syncGen)
     }
 }
 
-void SyncEngine::startPullPhase(quint64 syncGen)
+void SyncEngine::handlePushError(const ApiError& err, bool isSyncPhase, bool treat404AsTerminal, const std::function<void()>& onTerminal)
 {
-    if (syncGen != m_syncGen) {
+    if ((treat404AsTerminal && err.httpStatus == 404) || err.isTerminal) {
+        onTerminal();
         return;
     }
 
-    const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    m_pushInFlight = false;
+    m_pushOwnedBySync = false;
+    if (isSyncPhase) {
+        finishSyncError(err);
+    } else if (err.isAuthError) {
+        emitError(err.message);
+    }
+}
 
+void SyncEngine::fetchCategoriesAndFeeds(quint64 syncGen, const QString& apiUrl, const QString& apiKey, std::function<void(const QList<Category>&, const QList<Feed>&)> onSuccess)
+{
     const QPointer<QNetworkReply> catReply = m_client->fetchCategories(
         apiUrl, apiKey, this,
-        [this, syncGen, apiUrl, apiKey](const QList<Category>& categories, qint64 serverEpoch, const std::optional<ApiError>& err) {
+        [this, syncGen, apiUrl, apiKey, onSuccess = std::move(onSuccess)](const QList<Category>& categories, qint64 serverEpoch, const std::optional<ApiError>& err) mutable {
             if (syncGen != m_syncGen) {
                 return;
             }
@@ -706,11 +643,10 @@ void SyncEngine::startPullPhase(quint64 syncGen)
             if (m_syncStartServerEpoch == 0) {
                 m_syncStartServerEpoch = (serverEpoch > 0) ? serverEpoch : QDateTime::currentSecsSinceEpoch();
             }
-            DatabaseManager::instance().saveCategories(categories, /*pruneMissing=*/true);
 
             const QPointer<QNetworkReply> feedsReply = m_client->fetchFeeds(
                 apiUrl, apiKey, this,
-                [this, syncGen](const QList<Feed>& feeds, qint64 /*serverEpoch*/, const std::optional<ApiError>& feedErr) {
+                [this, syncGen, categories, onSuccess = std::move(onSuccess)](const QList<Feed>& feeds, qint64 /*serverEpoch*/, const std::optional<ApiError>& feedErr) {
                     if (syncGen != m_syncGen) {
                         return;
                     }
@@ -718,19 +654,35 @@ void SyncEngine::startPullPhase(quint64 syncGen)
                         finishSyncError(*feedErr);
                         return;
                     }
-
-                    DatabaseManager::instance().saveFeeds(feeds, /*pruneMissing=*/true);
-
-                    const qint64 cursor = DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")).toLongLong();
-                    if (cursor <= 0) {
-                        startBootstrap(syncGen);
-                    } else {
-                        startDelta(syncGen, cursor);
-                    }
+                    onSuccess(categories, feeds);
                 });
             trackReply(m_syncReplies, feedsReply);
         });
     trackReply(m_syncReplies, catReply);
+}
+
+void SyncEngine::startPullPhase(quint64 syncGen)
+{
+    if (syncGen != m_syncGen) {
+        return;
+    }
+
+    const QString apiUrl = Settings::self()->apiUrl();
+    const QString apiKey = Settings::self()->apiKey();
+
+    fetchCategoriesAndFeeds(
+        syncGen, apiUrl, apiKey,
+        [this, syncGen](const QList<Category>& categories, const QList<Feed>& feeds) {
+            DatabaseManager::instance().saveCategories(categories, /*pruneMissing=*/true);
+            DatabaseManager::instance().saveFeeds(feeds, /*pruneMissing=*/true);
+
+            const qint64 cursor = DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")).toLongLong();
+            if (cursor <= 0) {
+                startBootstrap(syncGen);
+            } else {
+                startDelta(syncGen, cursor);
+            }
+        });
 }
 
 void SyncEngine::startBootstrap(quint64 syncGen)

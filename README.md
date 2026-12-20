@@ -54,11 +54,11 @@ The project includes a `flake.nix` with all dependencies pinned.
 
 ```bash
 # Run directly
-nix run github:gnuslashdhruv/kiriflux
+nix run github:dhruvmittal/kiriflux
 
 # Or enter a development shell
 nix develop
-cmake -B build -G Ninja
+cmake -B build -DNIX_BUILD=ON
 cmake --build build
 ./build/src/kiriflux
 ```

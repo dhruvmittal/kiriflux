@@ -304,36 +304,7 @@ void ArticleListModel::markOlderThanDays(int days)
 
     if (unreadSet.isEmpty()) return;
 
-    QList<qint64> unreadIds(unreadSet.begin(), unreadSet.end());
-    DatabaseManager::instance().markArticlesAsRead(unreadIds, true);
-    if (m_syncEngine) {
-        m_syncEngine->schedulePush();
-    }
-
-    // Update local state and notify UI
-    for (int i = 0; i < m_articles.count(); ++i) {
-        if (unreadSet.contains(m_articles[i].id) && m_articles[i].status == ArticleStatus::Unread) {
-            m_articles[i].status = ArticleStatus::Read;
-            QModelIndex qidx = index(i, 0);
-            emit dataChanged(qidx, qidx, {StatusRole});
-        }
-    }
-
-    if (Settings::self()->lazyLoadingEnabled() && m_filterMode == QLatin1String("unread")) {
-        m_totalAvailableCount = DatabaseManager::instance().countArticles(m_currentFeedId, m_currentCategoryId, ArticleStatus::Unread, false, m_searchQuery);
-    }
-
-    QList<qint64> realIds;
-    realIds.reserve(unreadIds.size());
-    for (qint64 id : unreadIds) {
-        if (id > 0) {
-            realIds.append(id);
-        }
-    }
-    m_lastBulkMarkedIds = std::move(realIds);
-    if (!m_lastBulkMarkedIds.isEmpty()) {
-        emit bulkMarkedRead(static_cast<int>(m_lastBulkMarkedIds.size()));
-    }
+    applyBulkMarkRead(QList<qint64>(unreadSet.begin(), unreadSet.end()));
 }
 
 void ArticleListModel::markScopeOlderThanDays(qint64 feedId, qint64 categoryId, int days)
@@ -342,12 +313,17 @@ void ArticleListModel::markScopeOlderThanDays(qint64 feedId, qint64 categoryId, 
     const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(feedId, categoryId, false, cutoff);
     if (dbUnreadIds.isEmpty()) return;
 
-    DatabaseManager::instance().markArticlesAsRead(dbUnreadIds, true);
+    applyBulkMarkRead(dbUnreadIds);
+}
+
+void ArticleListModel::applyBulkMarkRead(const QList<qint64>& unreadIds)
+{
+    DatabaseManager::instance().markArticlesAsRead(unreadIds, true);
     if (m_syncEngine) {
         m_syncEngine->schedulePush();
     }
 
-    QSet<qint64> idSet(dbUnreadIds.begin(), dbUnreadIds.end());
+    const QSet<qint64> idSet(unreadIds.begin(), unreadIds.end());
     for (int i = 0; i < m_articles.count(); ++i) {
         if (idSet.contains(m_articles.at(i).id) && m_articles.at(i).status == ArticleStatus::Unread) {
             m_articles[i].status = ArticleStatus::Read;
@@ -361,8 +337,8 @@ void ArticleListModel::markScopeOlderThanDays(qint64 feedId, qint64 categoryId, 
     }
 
     QList<qint64> realIds;
-    realIds.reserve(dbUnreadIds.size());
-    for (qint64 id : dbUnreadIds) {
+    realIds.reserve(unreadIds.size());
+    for (qint64 id : unreadIds) {
         if (id > 0) {
             realIds.append(id);
         }

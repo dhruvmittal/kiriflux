@@ -67,9 +67,11 @@ private:
     void startPush(bool isSyncPhase, quint64 syncGen = 0);
     void processNextStatusChunk(quint64 pushGen, bool isSyncPhase, quint64 syncGen);
     void processNextStarredAction(quint64 pushGen, bool isSyncPhase, quint64 syncGen);
+    void handlePushError(const ApiError& err, bool isSyncPhase, bool treat404AsTerminal, const std::function<void()>& onTerminal);
     void finishPushPass(bool isSyncPhase, quint64 syncGen);
     bool hasNewerPendingActions() const;
 
+    void fetchCategoriesAndFeeds(quint64 syncGen, const QString& apiUrl, const QString& apiKey, std::function<void(const QList<Category>&, const QList<Feed>&)> onSuccess);
     void startPullPhase(quint64 syncGen);
     void startBootstrap(quint64 syncGen);
     void fetchBootstrapUnreadPage(quint64 syncGen, qint64 afterEntryId);

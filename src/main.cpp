@@ -11,7 +11,7 @@
 
 #include <KAboutData>
 #include <KDBusService>
-#include <KLocalizedContext>
+#include <KLocalizedQmlContext>
 #include <KLocalizedString>
 
 #include "kiriflux-version.h"
@@ -70,7 +70,7 @@ int main(int argc, char *argv[])
     // 6. QML Engine Setup
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("kiriflux"), new KirifluxImageProvider());
-    engine.rootContext()->setContextObject(new KLocalizedContext(&engine));
+    KLocalization::setupLocalizedContext(&engine);
     
     // Register context properties via AppController
     appController.registerContextProperties(&engine);

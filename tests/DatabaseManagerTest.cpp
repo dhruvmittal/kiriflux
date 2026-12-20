@@ -455,8 +455,6 @@ void DatabaseManagerTest::testPendingActionsAndAbaRevisions()
     QCOMPARE(starAct.revision, qint64(1));
 
     // Feed-level pending helpers
-    QVERIFY(DatabaseManager::instance().hasPendingActionsForFeed(101));
-    QVERIFY(!DatabaseManager::instance().hasPendingActionsForFeed(202));
     QCOMPARE(DatabaseManager::instance().getFeedIdsWithPendingActions(), QSet<qint64>{101});
 
     // Stale revision 1 must NOT delete revision 2
@@ -684,6 +682,24 @@ void DatabaseManagerTest::testReconciliationAndUnreadCounts()
 
     // No-op starred reconcile returns false
     QVERIFY(!DatabaseManager::instance().reconcileStarredIds({1}));
+
+    // >1,000 IDs exercise multi-chunk IN (...) batching (exceeds SQLite 999 bind limit)
+    QList<Article> bulk;
+    bulk.reserve(1100);
+    for (int i = 1000; i < 2100; ++i) {
+        Article a;
+        a.id = i;
+        a.feedId = 101;
+        a.title = QStringLiteral("Bulk %1").arg(i);
+        a.status = ArticleStatus::Unread;
+        a.starred = true;
+        bulk.append(a);
+    }
+    QVERIFY(DatabaseManager::instance().saveArticles(bulk));
+    QVERIFY(DatabaseManager::instance().reconcileUnreadIds({}));
+    QCOMPARE(DatabaseManager::instance().getUnreadArticleIds().size(), 1); // only pending #2
+    QVERIFY(DatabaseManager::instance().reconcileStarredIds({1}));
+    QCOMPARE(DatabaseManager::instance().getArticleById(2099)->starred, false);
 }
 
 void DatabaseManagerTest::testFts5SearchAndSync()

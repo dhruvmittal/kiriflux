@@ -94,6 +94,8 @@ signals:
     void autoFullContentFeedsChanged();
 
 private:
+    void applyBulkMarkRead(const QList<qint64>& unreadIds);
+
     SyncEngine *m_syncEngine{nullptr};
     QList<Article> m_articles;
     qint64 m_currentFeedId = -1; // -1 for "All Articles"

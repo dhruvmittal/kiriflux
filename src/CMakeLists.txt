@@ -36,6 +36,7 @@ target_link_libraries(kiriflux PRIVATE
     Qt6::Widgets
     Qt6::WebEngineQuick
     KF6::DBusAddons
+    KF6::I18nQml
 )
 
 # On NixOS, QML modules (Kirigami, etc.) are found at runtime via QML2_IMPORT_PATH.

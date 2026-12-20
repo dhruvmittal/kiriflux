@@ -107,7 +107,6 @@ public:
     QString getSyncState(const QString& key, const QString& defaultValue = {}) const;
     void setSyncState(const QString& key, const QString& value);
     QList<PendingAction> getPendingActions() const;
-    bool hasPendingActionsForFeed(qint64 feedId) const;
     QSet<qint64> getFeedIdsWithPendingActions() const;
     void deletePendingAction(qint64 entryId, const QString& field, qint64 expectedRevision);
     void deletePendingActions(const QList<PendingAction>& actions);

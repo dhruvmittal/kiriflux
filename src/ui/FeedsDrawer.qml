@@ -19,19 +19,16 @@ Kirigami.GlobalDrawer {
         id: scopeContextMenu
         property var targetFeedId: -1
         property var targetCategoryId: -1
-        property string targetTitle: ""
 
-        function openForCategory(catId, title) {
+        function openForCategory(catId) {
             targetFeedId = -1;
             targetCategoryId = catId;
-            targetTitle = title || "";
             popup();
         }
 
-        function openForFeed(feedId, title) {
+        function openForFeed(feedId) {
             targetFeedId = feedId;
             targetCategoryId = -1;
-            targetTitle = title || "";
             popup();
         }
 
@@ -171,7 +168,7 @@ Kirigami.GlobalDrawer {
                         MouseArea {
                             anchors.fill: parent
                             acceptedButtons: Qt.RightButton
-                            onClicked: scopeContextMenu.openForCategory(categoryItem.catId, model.title)
+                            onClicked: scopeContextMenu.openForCategory(categoryItem.catId)
                         }
 
                         contentItem: RowLayout {
@@ -220,7 +217,7 @@ Kirigami.GlobalDrawer {
                             MouseArea {
                                 anchors.fill: parent
                                 acceptedButtons: Qt.RightButton
-                                onClicked: scopeContextMenu.openForFeed(model.id, model.title)
+                                onClicked: scopeContextMenu.openForFeed(model.id)
                             }
                             
                             contentItem: RowLayout {
@@ -261,7 +258,7 @@ Kirigami.GlobalDrawer {
                     MouseArea {
                         anchors.fill: parent
                         acceptedButtons: Qt.RightButton
-                        onClicked: scopeContextMenu.openForFeed(model.id, model.title)
+                        onClicked: scopeContextMenu.openForFeed(model.id)
                     }
                     
                     contentItem: RowLayout {

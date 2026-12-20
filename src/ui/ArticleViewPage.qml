@@ -1050,7 +1050,6 @@ Kirigami.Page {
         property string html: ""
         property string articleUrl: ""
         property int maxImgWidth: root.maxMediaWidth
-        property bool showBottomSeparator: false
 
         Layout.fillWidth: true
         spacing: 0
@@ -1083,12 +1082,6 @@ Kirigami.Page {
                 onLinkActivated: (link) => {
                     root.handleReaderLink(link, articleBlock.articleUrl, articleBlock.html);
                 }
-            }
-
-            Kirigami.Separator {
-                Layout.fillWidth: true
-                Layout.topMargin: Kirigami.Units.largeSpacing * 1.5
-                visible: articleBlock.showBottomSeparator
             }
         }
 
@@ -1644,7 +1637,6 @@ Kirigami.Page {
                         html: root.articleContent
                         articleUrl: root.articleUrl
                         maxImgWidth: readerScroll.debouncedMaxImgWidth
-                        showBottomSeparator: false
                     }
 
                     Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing * 4 }
