@@ -151,8 +151,10 @@ Kirigami.Page {
         target: root.articleViewPage
         function onActiveIndexChanged(idx) {
             if (idx < 0 || idx >= articleListView.count) return;
+            articleListView.beginProgrammaticScroll(false);
             articleListView.currentIndex = idx;
             articleListView.positionViewAtIndex(idx, ListView.Contain);
+            articleListView.lastContentY = articleListView.contentY;
         }
     }
 
@@ -180,8 +182,10 @@ Kirigami.Page {
     Connections {
         target: articleListModel
         function onModelReset() { 
+            articleListView.beginProgrammaticScroll(true);
             articleListView.currentIndex = -1;
             articleListView.positionViewAtIndex(0, ListView.Beginning);
+            articleListView.lastContentY = articleListView.contentY;
             
             if (settings && settings.closeReadingPaneOnReset) {
                 if (applicationWindow().pageStack.depth > 1) {
@@ -253,10 +257,20 @@ Kirigami.Page {
         }
 
         QQC2.ScrollView {
+            id: listScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+
+            Component.onCompleted: {
+                for (let i = 0; i < listScroll.resources.length; ++i) {
+                    let r = listScroll.resources[i];
+                    if (r && typeof r.wheel === "function") {
+                        r.wheel.connect(function() { articleListView.markUserScrolled(); });
+                    }
+                }
+            }
 
             ListView {
                 id: articleListView
@@ -265,11 +279,92 @@ Kirigami.Page {
                 highlightFollowsCurrentItem: true
                 boundsBehavior: Flickable.StopAtBounds
 
+                property bool userScrolled: false
+                property bool scrolledDown: false
+                property bool programmaticScroll: false
+                property real lastContentY: 0
+
+                function markUserScrolled() {
+                    listProgrammaticSettleTimer.stop();
+                    programmaticScroll = false;
+                    userScrolled = true;
+                }
+
+                function beginProgrammaticScroll(resetUserScroll) {
+                    programmaticScroll = true;
+                    if (resetUserScroll) {
+                        userScrolled = false;
+                        scrolledDown = false;
+                        scrollMarkTimer.stop();
+                    }
+                    listProgrammaticSettleTimer.restart();
+                }
+
+                Timer {
+                    id: listProgrammaticSettleTimer
+                    interval: 180
+                    repeat: false
+                    onTriggered: articleListView.programmaticScroll = false
+                }
+
+                Connections {
+                    target: listScroll.QQC2.ScrollBar.vertical
+                    function onPressedChanged() {
+                        if (listScroll.QQC2.ScrollBar.vertical && listScroll.QQC2.ScrollBar.vertical.pressed) {
+                            articleListView.markUserScrolled();
+                        }
+                    }
+                }
+
+                onDraggingChanged: {
+                    if (dragging) {
+                        markUserScrolled();
+                    }
+                }
+
+                onFlickingChanged: {
+                    if (flicking) {
+                        markUserScrolled();
+                    }
+                }
+
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    blocking: false
+                    onWheel: (event) => {
+                        event.accepted = false;
+                        articleListView.markUserScrolled();
+                    }
+                }
+
+                Keys.onPressed: (event) => {
+                    if (event.key === Qt.Key_Down || event.key === Qt.Key_Up
+                        || event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp
+                        || event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                        articleListView.markUserScrolled();
+                    }
+                }
+
                 onContentYChanged: {
-                    if (!settings.markAsReadOnScroll) return;
-                    if (contentY <= 0) return;
-                    if (!articleListView.dragging && !articleListView.flicking) return;
-                    scrollMarkTimer.restart();
+                    let delta = contentY - lastContentY;
+                    lastContentY = contentY;
+                    if (programmaticScroll) return;
+                    if (dragging || flicking || (listScroll.QQC2.ScrollBar.vertical && listScroll.QQC2.ScrollBar.vertical.pressed)) {
+                        userScrolled = true;
+                    }
+                    if (!userScrolled) return;
+                    if (delta > 0.1) {
+                        scrolledDown = true;
+                    } else if (delta < -0.1) {
+                        scrolledDown = false;
+                        scrollMarkTimer.stop();
+                    }
+                    if (!settings || !settings.markAsReadOnScroll) return;
+                    if (articleListModel.searchQuery.trim() !== "") return;
+                    if (contentY <= originY) return;
+                    if (scrolledDown) {
+                        scrollMarkTimer.restart();
+                    }
                 }
 
                 Timer {
@@ -277,6 +372,9 @@ Kirigami.Page {
                     interval: 300
                     repeat: false
                     onTriggered: {
+                        if (!settings || !settings.markAsReadOnScroll) return;
+                        if (!articleListView.userScrolled || !articleListView.scrolledDown || articleListView.programmaticScroll) return;
+                        if (articleListModel.searchQuery.trim() !== "") return;
                         let topY = articleListView.contentY;
                         // Try sampling a few pixels down to hit a valid delegate bounds
                         let topIndex = articleListView.indexAt(articleListView.width / 2, topY + 10);

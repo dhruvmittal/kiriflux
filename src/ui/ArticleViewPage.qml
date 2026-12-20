@@ -752,6 +752,7 @@ Kirigami.Page {
             if (continuousFlowLoader.status !== Loader.Ready || !continuousFlowLoader.item) return;
             if (!root.userScrolled || !root.scrolledDown || root.programmaticScroll) return;
             if (!settings || !settings.markAsReadOnScroll) return;
+            if (articleListModel.searchQuery.trim() !== "") return;
             let flow = continuousFlowLoader.item.listView;
             if (!flow || flow.count === 0) return;
 
@@ -805,11 +806,13 @@ Kirigami.Page {
             flowScrollTimer.stop();
             Qt.callLater(root.resyncActiveCardMetadata);
         }
-        function onRowsInserted() {
-            root.userScrolled = false;
-            root.scrolledDown = false;
-            root.lastSyncedFlowIndex = -1;
-            flowScrollTimer.stop();
+        function onRowsInserted(parent, first, last) {
+            if (first === 0 && root.articleId === null) {
+                root.userScrolled = false;
+                root.scrolledDown = false;
+                root.lastSyncedFlowIndex = -1;
+                flowScrollTimer.stop();
+            }
             Qt.callLater(root.resyncActiveCardMetadata);
         }
         function onRowsRemoved() {
@@ -1270,6 +1273,15 @@ Kirigami.Page {
                 property alias listView: flowListView
                 property int debouncedMaxImgWidth: root.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : root.width, true)
 
+                Component.onCompleted: {
+                    for (let i = 0; i < flowScroll.resources.length; ++i) {
+                        let r = flowScroll.resources[i];
+                        if (r && typeof r.wheel === "function") {
+                            r.wheel.connect(function() { root.markUserScrolled(); });
+                        }
+                    }
+                }
+
                 ListView {
                     id: flowListView
                     model: articleListModel
@@ -1318,9 +1330,9 @@ Kirigami.Page {
                                 root.userScrolled = true;
                             }
                             if (root.userScrolled) {
-                                if (delta > 0.5) {
+                                if (delta > 0.1) {
                                     root.scrolledDown = true;
-                                } else if (delta < -0.5) {
+                                } else if (delta < -0.1) {
                                     root.scrolledDown = false;
                                     flowScrollTimer.stop();
                                 }
@@ -1329,6 +1341,14 @@ Kirigami.Page {
                                     flowScrollTimer.restart();
                                 }
                             }
+                        }
+                    }
+
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up
+                            || event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp
+                            || event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                            root.markUserScrolled();
                         }
                     }
 
