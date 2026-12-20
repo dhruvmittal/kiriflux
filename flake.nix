@@ -10,18 +10,28 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      fs = pkgs.lib.fileset;
+      appFiles = fs.unions [
+        ./CMakeLists.txt
+        ./src
+        ./icons
+        ./org.kde.kiriflux.desktop
+      ];
+      testFiles = fs.difference (fs.unions [ appFiles ./tests ]) (fs.maybeMissing ./tests/secrets.h);
     in
     {
       packages.${system} = {
         default = pkgs.stdenv.mkDerivation {
           pname = "kiriflux";
           version = "0.2.0";
-          src = ./.;
+          src = fs.toSource {
+            root = ./.;
+            fileset = appFiles;
+          };
 
           nativeBuildInputs = with pkgs; [
             cmake
             ninja
-            pkg-config
             kdePackages.wrapQtAppsHook
             kdePackages.extra-cmake-modules
           ];
@@ -49,8 +59,7 @@
           ];
 
           cmakeFlags = [
-            "-DCMAKE_INSTALL_PREFIX=${placeholder "out"}"
-            "-DBUILD_TESTING=ON"
+            "-DBUILD_TESTING=OFF"
             "-DNIX_BUILD=ON"
           ];
 
@@ -95,18 +104,50 @@
         };
       };
 
+      checks.${system}.unit-tests = self.packages.${system}.default.overrideAttrs (_old: {
+        pname = "kiriflux-unit-tests";
+        src = fs.toSource {
+          root = ./.;
+          fileset = testFiles;
+        };
+        cmakeFlags = [
+          "-DBUILD_TESTING=ON"
+          "-DKIRIFLUX_ENABLE_LIVE_TESTS=OFF"
+          "-DNIX_BUILD=ON"
+        ];
+        doCheck = true;
+        dontWrapQtApps = true;
+        checkPhase = ''
+          runHook preCheck
+          export HOME="$TMPDIR"
+          export XDG_RUNTIME_DIR="$TMPDIR/runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          export QT_QPA_PLATFORM=offscreen
+          export QML_DISABLE_DISK_CACHE=1
+          ctest --output-on-failure --parallel "$NIX_BUILD_CORES"
+          runHook postCheck
+        '';
+        installPhase = ''
+          touch "$out"
+        '';
+      });
+
       devShells.${system}.default = pkgs.mkShell {
         inputsFrom = [ self.packages.${system}.default ];
 
         packages = with pkgs; [
           gdb
           clang-tools
+          gcovr
         ];
 
         # Mirror the wrapQtAppsHook environment for dev builds
         shellHook = ''
           unset QML2_IMPORT_PATH
           export QML_DISABLE_DISK_CACHE=1
+          export CMAKE_GENERATOR=Ninja
+          export CMAKE_EXPORT_COMPILE_COMMANDS=ON
           export NIXPKGS_QT6_QML_IMPORT_PATH="${pkgs.lib.makeSearchPath "lib/qt-6/qml" (with pkgs.kdePackages; [
             kirigami.unwrapped
             qqc2-desktop-style
@@ -128,7 +169,7 @@
           export XDG_DATA_DIRS="${pkgs.kdePackages.kirigami}/share:${pkgs.kdePackages.breeze-icons}/share:$XDG_DATA_DIRS"
           export QT_QPA_PLATFORMTHEME="kde"
           export QT_QUICK_CONTROLS_STYLE="org.kde.desktop"
-          echo "Kiriflux dev shell ready. Run: cmake -B build -G Ninja -DNIX_BUILD=ON && cmake --build build"
+          echo "Kiriflux dev shell ready. Run: cmake -B build -DNIX_BUILD=ON && cmake --build build"
         '';
       };
     };

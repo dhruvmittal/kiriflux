@@ -11,11 +11,11 @@ cmake --build build-coverage
 
 # Run tests
 cd build-coverage
-ctest --output-on-failure
+ctest --output-on-failure --parallel "$(nproc)"
 cd ..
 
 # Generate coverage report excluding generated files
-nix run nixpkgs#gcovr -- -r . --txt \
+gcovr -r . --txt \
     -e '.*/autogen/.*' \
     -e '.*/build.*/.*' \
     -e '.*qrc_.*' \

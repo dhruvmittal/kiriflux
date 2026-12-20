@@ -1,4 +1,6 @@
-find_package(Qt6 REQUIRED COMPONENTS Test Sql Network Quick Qml Gui)
+find_package(Qt6 REQUIRED COMPONENTS Test)
+
+option(KIRIFLUX_ENABLE_LIVE_TESTS "Build live Miniflux server integration tests" OFF)
 
 function(kiriflux_add_test name)
     add_executable(${name} ${name}.cpp)
@@ -8,23 +10,26 @@ function(kiriflux_add_test name)
         ${ARGN}
     )
     add_test(NAME ${name} COMMAND ${name})
+    set(_test_env_dir "${CMAKE_CURRENT_BINARY_DIR}/test-env/${name}")
     set_tests_properties(${name} PROPERTIES
-        ENVIRONMENT "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data"
+        ENVIRONMENT "HOME=${_test_env_dir};XDG_CONFIG_HOME=${_test_env_dir}/config;XDG_DATA_HOME=${_test_env_dir}/data;XDG_CACHE_HOME=${_test_env_dir}/cache"
     )
 endfunction()
 
-kiriflux_add_test(DatabaseManagerTest Qt6::Sql)
-kiriflux_add_test(AppControllerTest Qt6::Qml)
+kiriflux_add_test(DatabaseManagerTest)
+kiriflux_add_test(AppControllerTest)
 kiriflux_add_test(ArticleListModelTest)
 kiriflux_add_test(FeedListModelTest)
 kiriflux_add_test(CategoryListModelTest)
-kiriflux_add_test(SyncTest Qt6::Network)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/secrets.h")
-    target_compile_definitions(SyncTest PRIVATE EXISTS_SECRETS)
+if(KIRIFLUX_ENABLE_LIVE_TESTS)
+    kiriflux_add_test(SyncTest)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/secrets.h")
+        target_compile_definitions(SyncTest PRIVATE EXISTS_SECRETS)
+    endif()
 endif()
-kiriflux_add_test(BatchSyncTest Qt6::Network)
+kiriflux_add_test(BatchSyncTest)
 kiriflux_add_test(SettingsManagerTest)
-kiriflux_add_test(NetworkManagerTest Qt6::Network)
+kiriflux_add_test(NetworkManagerTest)
 kiriflux_add_test(ImagePrefetchTest)
 
 add_executable(ImageProviderTest
@@ -39,12 +44,10 @@ target_link_libraries(ImageProviderTest PRIVATE
     kiriflux_core
     Qt6::Test
     Qt6::Quick
-    Qt6::Qml
     Qt6::Gui
-    Qt6::Network
-    Qt6::Sql
 )
 add_test(NAME ImageProviderTest COMMAND ImageProviderTest)
+set(_image_provider_env_dir "${CMAKE_CURRENT_BINARY_DIR}/test-env/ImageProviderTest")
 set_tests_properties(ImageProviderTest PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;HOME=${_image_provider_env_dir};XDG_CONFIG_HOME=${_image_provider_env_dir}/config;XDG_DATA_HOME=${_image_provider_env_dir}/data;XDG_CACHE_HOME=${_image_provider_env_dir}/cache"
 )

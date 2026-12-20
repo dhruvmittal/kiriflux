@@ -5,6 +5,10 @@ project(kiriflux VERSION 0.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Build type" FORCE)
+endif()
+
 # ── Options ──────────────────────────────────────────────────────────
 option(BUILD_TESTING "Build the test suite" ON)
 option(NIX_BUILD "Building inside a Nix environment (skip static QML plugin import)" OFF)
@@ -25,8 +29,6 @@ ecm_setup_version(${PROJECT_VERSION}
 
 # ── Dependencies ─────────────────────────────────────────────────────
 set(QT_MAJOR_VERSION 6)
-set(QT_VERSION_MAJOR 6)
-set(QT_DEFAULT_MAJOR_VERSION 6)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Qml QuickControls2 Widgets Sql WebEngineQuick Network)
 qt_policy(SET QTP0004 NEW)
 qt_policy(SET QTP0001 NEW)
