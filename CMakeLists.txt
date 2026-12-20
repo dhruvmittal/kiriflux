@@ -17,6 +17,7 @@ option(NIX_BUILD "Building inside a Nix environment (skip static QML plugin impo
 find_package(ECM REQUIRED NO_MODULE)
 set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
 
+set(QT_MAJOR_VERSION 6)
 include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
@@ -28,7 +29,6 @@ ecm_setup_version(${PROJECT_VERSION}
 )
 
 # ── Dependencies ─────────────────────────────────────────────────────
-set(QT_MAJOR_VERSION 6)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Qml QuickControls2 Widgets Sql WebEngineQuick Network)
 qt_policy(SET QTP0004 NEW)
 qt_policy(SET QTP0001 NEW)
