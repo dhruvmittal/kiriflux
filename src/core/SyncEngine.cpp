@@ -55,6 +55,31 @@ void abortReplies(QList<QPointer<QNetworkReply>>& list)
     }
 }
 
+bool hasMeaningfulHtmlContent(const QString& html)
+{
+    if (html.trimmed().isEmpty()) {
+        return false;
+    }
+    static const QRegularExpression mediaRe(
+        QStringLiteral("<(?:img|video|iframe)\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (mediaRe.match(html).hasMatch()) {
+        return true;
+    }
+    static const QRegularExpression scriptStyleRe(
+        QStringLiteral("<(script|style)[^>]*>.*?</\\1>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression tagRe(QStringLiteral("<[^>]*>"));
+    static const QRegularExpression nbspRe(
+        QStringLiteral("&nbsp;|&#160;|&#xA0;"),
+        QRegularExpression::CaseInsensitiveOption);
+    QString text = html;
+    text.remove(scriptStyleRe);
+    text.remove(tagRe);
+    text.replace(nbspRe, QStringLiteral(" "));
+    return !text.trimmed().isEmpty();
+}
+
 } // namespace
 
 SyncEngine::SyncEngine(QObject *parent)
@@ -1190,6 +1215,10 @@ void SyncEngine::fetchFullContent(qint64 entryId)
             m_inFlightContentIds.remove(entryId);
             if (err) {
                 qCWarning(KIRIFLUX_SYNC) << "Failed to fetch full content for entry" << entryId << ":" << err->message;
+                return;
+            }
+            if (!hasMeaningfulHtmlContent(content)) {
+                qCWarning(KIRIFLUX_SYNC) << "Ignoring empty full content for entry" << entryId;
                 return;
             }
             DatabaseManager::instance().updateArticleContent(entryId, content);

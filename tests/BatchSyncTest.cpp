@@ -1235,7 +1235,8 @@ void BatchSyncTest::testFetchFullContentAutoAndDedup()
     QVERIFY(stub.start());
 
     int fetchCount = 0;
-    stub.handler = [&fetchCount](const HttpRequest& req) -> HttpResponse {
+    int emptyFetchCount = 0;
+    stub.handler = [&fetchCount, &emptyFetchCount](const HttpRequest& req) -> HttpResponse {
         if (req.path == "/v1/entries/501/fetch-content") {
             ++fetchCount;
             return {200, R"({"content":"<p>Auto Full Body</p>"})"};
@@ -1243,6 +1244,13 @@ void BatchSyncTest::testFetchFullContentAutoAndDedup()
         if (req.path == "/v1/entries/502/fetch-content") {
             ++fetchCount;
             return {200, R"({"content":"<p>Non-Sticky</p>"})"};
+        }
+        if (req.path == "/v1/entries/503/fetch-content") {
+            ++emptyFetchCount;
+            return {200, R"({"content":"<p>&nbsp;</p><p>  </p>"})"};
+        }
+        if (req.path == "/v1/entries/504/fetch-content") {
+            return {200, R"({"content":"<img src=\"https://example.com/comic.png\">"})"};
         }
         return {404, "{}"};
     };
@@ -1253,7 +1261,9 @@ void BatchSyncTest::testFetchFullContentAutoAndDedup()
     });
     Article a1; a1.id = 501; a1.feedId = 10; a1.title = QStringLiteral("A1"); a1.content = QStringLiteral("short"); a1.status = ArticleStatus::Unread;
     Article a2; a2.id = 502; a2.feedId = 20; a2.title = QStringLiteral("A2"); a2.content = QStringLiteral("short"); a2.status = ArticleStatus::Unread;
-    DatabaseManager::instance().saveArticles({a1, a2});
+    Article a3; a3.id = 503; a3.feedId = 20; a3.title = QStringLiteral("A3"); a3.content = QStringLiteral("<p>Keep me</p>"); a3.status = ArticleStatus::Unread;
+    Article a4; a4.id = 504; a4.feedId = 20; a4.title = QStringLiteral("A4"); a4.content = QStringLiteral("short"); a4.status = ArticleStatus::Unread;
+    DatabaseManager::instance().saveArticles({a1, a2, a3, a4});
 
     Settings::self()->setApiUrl(stub.baseUrl());
     Settings::self()->setAutoFullContentFeeds({QStringLiteral("10")});
@@ -1282,6 +1292,27 @@ void BatchSyncTest::testFetchFullContentAutoAndDedup()
     engine.fetchFullContent(501);
     QVERIFY(spyContent.wait(2000));
     QCOMPARE(fetchCount, 2);
+
+    // Must NOT pass update_content=true to Miniflux server
+    for (const auto& r : stub.requests) {
+        if (r.path.endsWith("/fetch-content")) {
+            QVERIFY2(!r.query.hasQueryItem(QStringLiteral("update_content")),
+                     qPrintable(QString::fromLatin1(r.target)));
+        }
+    }
+
+    // Empty/whitespace-only HTML must NOT overwrite existing content or emit signal
+    const int prevContentEmits = spyContent.count();
+    engine.fetchFullContent(503);
+    QTRY_COMPARE_WITH_TIMEOUT(emptyFetchCount, 1, 2000);
+    QTest::qWait(80);
+    QCOMPARE(spyContent.count(), prevContentEmits);
+    QCOMPARE(DatabaseManager::instance().getArticleById(503)->content, QStringLiteral("<p>Keep me</p>"));
+
+    // Image-only HTML (e.g. comics) IS meaningful and must be saved
+    engine.fetchFullContent(504);
+    QVERIFY(spyContent.wait(2000));
+    QCOMPARE(DatabaseManager::instance().getArticleById(504)->content, QStringLiteral("<img src=\"https://example.com/comic.png\">"));
 
     Settings::self()->setAutoFullContentFeeds({});
     Settings::self()->save();

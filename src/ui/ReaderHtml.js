@@ -306,8 +306,9 @@ function formatReaderHtml(html, baseUrl, maxImgWidth, options) {
         return token;
     };
 
-    // Pass 0 (pre-wrapper): Style article tables, <pre>, inline <code>, and <blockquote>
-    let result = styleReaderRichElements(html, opts);
+    // Pass 0 (pre-wrapper): Collapse empty spacer paragraphs and style article tables, <pre>, inline <code>, and <blockquote>
+    let collapsed = html.replace(/<p\b[^>]*>\s*(?:&nbsp;|&#160;|&#xA0;|\u00a0|<br\s*\/?>|\s)*<\/p>/gi, "");
+    let result = styleReaderRichElements(collapsed, opts);
 
     // Pass 1 (pre-<img>): Promote linked YouTube thumbnails (<a href="...youtube..."><img ...></a>)
     result = result.replace(/<a([^>]*)>\s*<img([^>]*)>\s*<\/a>/gi, function(match, aAttrs, imgAttrs) {

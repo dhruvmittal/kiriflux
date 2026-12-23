@@ -378,6 +378,17 @@ private slots:
         QVERIFY2(imgOut.contains(QStringLiteral("<table align=\"center\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top: 12px; margin-bottom: 12px;\">")),
                  qPrintable(imgOut));
     }
+
+    // 8. Empty spacer paragraphs are collapsed without touching real content
+    void testEmptySpacerParagraphsCollapsed()
+    {
+        const QJSValue opts = makeOptions(false, 720);
+        const QString input = QStringLiteral(
+            "<p></p><p>First</p><p>   </p><p>&nbsp;</p><p>&#160;</p><p>&#xA0;</p><p><br/></p><p>Second</p>");
+        const QString out = callJs(QStringLiteral("formatReaderHtml"),
+                                   {input, QStringLiteral("https://example.com/"), 600, opts}).toString();
+        QCOMPARE(out, QStringLiteral("<p>First</p><p>Second</p>"));
+    }
 };
 
 QTEST_GUILESS_MAIN(ReaderHtmlTest)

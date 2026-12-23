@@ -406,7 +406,7 @@ QPointer<QNetworkReply> MinifluxClient::toggleArticleBookmark(const QString& url
 
 QPointer<QNetworkReply> MinifluxClient::fetchArticleContent(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, StringCallback cb)
 {
-    const QString endpoint = QStringLiteral("/v1/entries/%1/fetch-content?update_content=true").arg(entryId);
+    const QString endpoint = QStringLiteral("/v1/entries/%1/fetch-content").arg(entryId);
     return getJson(url, endpoint, apiKey, kDefaultTimeoutMs, ctx,
         [cb = std::move(cb)](const QJsonDocument& doc, int httpStatus, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
             if (err) {
