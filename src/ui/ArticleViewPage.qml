@@ -148,7 +148,9 @@ Kirigami.Page {
         root.articleId = article.id;
         root.articleFeedId = (article.feedId !== undefined) ? article.feedId : null;
         root.articleTitle = article.title || "";
-        root.articleContent = article.content || "";
+        if (article.content !== undefined) {
+            root.articleContent = article.content || "";
+        }
         root.feedTitle = article.feedTitle || "";
         root.author = article.author || "";
         root.publishedAt = article.publishedAt || null;
@@ -164,7 +166,9 @@ Kirigami.Page {
 
     function setActiveArticle(index) {
         if (index < 0 || index >= articleListModel.count) return;
-        let article = articleListModel.get(index);
+        let article = articleListModel.continuousFlow
+            ? articleListModel.getMetadata(index)
+            : articleListModel.get(index);
         if (!applyArticleFields(article)) return;
         if (!articleListModel.continuousFlow) {
             updateActiveView();

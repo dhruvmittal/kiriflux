@@ -454,8 +454,8 @@ Kirigami.Page {
                                         parts.push(model.feedTitle);
                                     if (model.author && model.author !== model.feedTitle)
                                         parts.push(model.author);
-                                    if (model.publishedAt)
-                                        parts.push(new Date(model.publishedAt).toLocaleString(Qt.locale(), "MMM d, hh:mm"));
+                                    if (model.formattedDate)
+                                        parts.push(model.formattedDate);
                                     return parts.join(" • ");
                                 }
                                 font: settings.articleListInfoFont

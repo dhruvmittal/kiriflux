@@ -3,6 +3,7 @@
 #include "SyncEngine.h"
 #include "kiriflux.h"
 #include <KLocalizedString>
+#include <QLocale>
 #include <QSet>
 #include <algorithm>
 #include <optional>
@@ -66,14 +67,16 @@ static QString statusToString(ArticleStatus status)
     }
 }
 
-static QVariantMap articleToMap(const Article& article)
+static QVariantMap articleToMap(const Article& article, bool includeContent = true)
 {
     QVariantMap res;
     res[QStringLiteral("id")] = qlonglong(article.id);
     res[QStringLiteral("feedId")] = qlonglong(article.feedId);
     res[QStringLiteral("title")] = article.title;
     res[QStringLiteral("author")] = article.author;
-    res[QStringLiteral("content")] = article.content;
+    if (includeContent) {
+        res[QStringLiteral("content")] = article.content;
+    }
     res[QStringLiteral("url")] = article.url;
     res[QStringLiteral("publishedAt")] = article.publishedAt;
     res[QStringLiteral("status")] = statusToString(article.status);
@@ -84,6 +87,19 @@ static QVariantMap articleToMap(const Article& article)
     res[QStringLiteral("feedIconId")] = qlonglong(article.feedIconId);
     res[QStringLiteral("feedHasIcon")] = article.feedHasIcon;
     return res;
+}
+
+QString ArticleListModel::resolveContent(const Article& article) const
+{
+    if (!article.content.isEmpty()) {
+        return article.content;
+    }
+    if (const QString *cached = m_contentCache.object(article.id)) {
+        return *cached;
+    }
+    const QString content = DatabaseManager::instance().getArticleContent(article.id);
+    m_contentCache.insert(article.id, new QString(content));
+    return content;
 }
 
 ArticleListModel::ArticleListModel(SyncEngine *syncEngine, QObject *parent)
@@ -135,7 +151,7 @@ void ArticleListModel::fetchMore(const QModelIndex &parent)
     decodeFilterMode(m_filterMode, status, starred);
 
     QList<Article> moreArticles = DatabaseManager::instance().getArticles(
-        m_currentFeedId, m_currentCategoryId, status, starred, batchSize, offset, m_searchQuery);
+        m_currentFeedId, m_currentCategoryId, status, starred, batchSize, offset, m_searchQuery, /*includeContent=*/false);
 
     if (moreArticles.isEmpty()) return;
 
@@ -424,10 +440,13 @@ void ArticleListModel::toggleStarredById(qint64 id)
 
 void ArticleListModel::onArticleContentUpdated(qint64 id)
 {
+    m_contentCache.remove(id);
     for (int i = 0; i < m_articles.count(); ++i) {
         if (m_articles.at(i).id == id) {
             auto article = DatabaseManager::instance().getArticleById(id);
             if (article) {
+                m_contentCache.insert(id, new QString(article->content));
+                article->content.clear();
                 m_articles[i] = *article;
                 QModelIndex qidx = index(i, 0);
                 emit dataChanged(qidx, qidx); 
@@ -482,10 +501,12 @@ void ArticleListModel::refresh(bool forceReset)
         m_totalAvailableCount = -1;
     }
 
-    QList<Article> newArticles = DatabaseManager::instance().getArticles(m_currentFeedId, m_currentCategoryId, status, starred, limit, 0, m_searchQuery);
+    QList<Article> newArticles = DatabaseManager::instance().getArticles(
+        m_currentFeedId, m_currentCategoryId, status, starred, limit, 0, m_searchQuery, /*includeContent=*/false);
 
     if (forceReset || m_articles.isEmpty()) {
         beginResetModel();
+        m_contentCache.clear();
         m_articles = newArticles;
         endResetModel();
         emit countChanged();
@@ -505,6 +526,7 @@ void ArticleListModel::refresh(bool forceReset)
     while (oldIdx < m_articles.size() && newIdx < newArticles.size()) {
         if (m_articles[oldIdx].id == newArticles[newIdx].id) {
             if (m_articles[oldIdx] != newArticles[newIdx]) {
+                m_contentCache.remove(m_articles[oldIdx].id);
                 m_articles[oldIdx] = newArticles[newIdx];
                 emit dataChanged(index(oldIdx, 0), index(oldIdx, 0));
             }
@@ -526,6 +548,7 @@ void ArticleListModel::refresh(bool forceReset)
                     if (oldIds.contains(newArticles[newIdx].id)) {
                         // Article timestamp/order shifted; reset cleanly instead of creating duplicate IDs
                         beginResetModel();
+                        m_contentCache.clear();
                         m_articles = newArticles;
                         endResetModel();
                         emit countChanged();
@@ -551,6 +574,7 @@ void ArticleListModel::refresh(bool forceReset)
                             (m_articles[oldIdx].publishedAt == newArticles[newIdx].publishedAt && m_articles[oldIdx].id > newArticles[newIdx].id))) {
                         if (guardUnread && m_articles[oldIdx].status == ArticleStatus::Read) break;
                         oldIds.remove(m_articles[oldIdx].id);
+                        m_contentCache.remove(m_articles[oldIdx].id);
                         oldIdx++;
                     }
                     int count = oldIdx - startRemoveIdx;
@@ -569,6 +593,7 @@ void ArticleListModel::refresh(bool forceReset)
         for (int k = newIdx; k < newArticles.size(); ++k) {
             if (oldIds.contains(newArticles[k].id)) {
                 beginResetModel();
+                m_contentCache.clear();
                 m_articles = newArticles;
                 endResetModel();
                 emit countChanged();
@@ -592,6 +617,7 @@ void ArticleListModel::refresh(bool forceReset)
             } else {
                 int startRemoveIdx = oldIdx;
                 while (oldIdx < m_articles.size() && !(guardUnread && m_articles[oldIdx].status == ArticleStatus::Read)) {
+                    m_contentCache.remove(m_articles[oldIdx].id);
                     oldIdx++;
                 }
                 int count = oldIdx - startRemoveIdx;
@@ -622,7 +648,7 @@ QVariant ArticleListModel::data(const QModelIndex &index, int role) const
     case FeedIdRole: return qlonglong(article.feedId);
     case TitleRole: return article.title;
     case AuthorRole: return article.author;
-    case ContentRole: return article.content;
+    case ContentRole: return resolveContent(article);
     case UrlRole: return article.url;
     case PublishedAtRole: return article.publishedAt;
     case StatusRole: return statusToString(article.status);
@@ -631,6 +657,10 @@ QVariant ArticleListModel::data(const QModelIndex &index, int role) const
     case FeedSiteUrlRole: return article.siteUrl;
     case FeedIconIdRole: return qlonglong(article.feedIconId);
     case FeedHasIconRole: return article.feedHasIcon;
+    case FormattedDateRole:
+        return article.publishedAt.isValid()
+            ? QLocale::system().toString(article.publishedAt.toLocalTime(), QStringLiteral("MMM d, hh:mm"))
+            : QString();
     case Qt::DisplayRole: return article.title;
     }
     return {};
@@ -651,7 +681,8 @@ QHash<int, QByteArray> ArticleListModel::roleNames() const
         {FeedTitleRole, "feedTitle"},
         {FeedSiteUrlRole, "feedSiteUrl"},
         {FeedIconIdRole, "feedIconId"},
-        {FeedHasIconRole, "feedHasIcon"}
+        {FeedHasIconRole, "feedHasIcon"},
+        {FormattedDateRole, "formattedDate"}
     };
     return roles;
 }
@@ -659,14 +690,26 @@ QHash<int, QByteArray> ArticleListModel::roleNames() const
 QVariantMap ArticleListModel::get(int row) const
 {
     if (row < 0 || row >= m_articles.count()) return {};
-    return articleToMap(m_articles.at(row));
+    const auto &article = m_articles.at(row);
+    QVariantMap res = articleToMap(article, false);
+    res[QStringLiteral("content")] = resolveContent(article);
+    return res;
+}
+
+QVariantMap ArticleListModel::getMetadata(int row) const
+{
+    if (row < 0 || row >= m_articles.count()) return {};
+    return articleToMap(m_articles.at(row), false);
 }
 
 QVariantMap ArticleListModel::getById(qint64 id) const
 {
     for (int i = 0; i < m_articles.count(); ++i) {
         if (m_articles.at(i).id == id) {
-            return articleToMap(m_articles.at(i));
+            const auto &article = m_articles.at(i);
+            QVariantMap res = articleToMap(article, false);
+            res[QStringLiteral("content")] = resolveContent(article);
+            return res;
         }
     }
     

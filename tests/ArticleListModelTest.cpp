@@ -38,6 +38,7 @@ private slots:
     void testSearchQueryAndPaginationAndBulkGuard();
     void testMarkOlderThanAndUndo();
     void testAutoFullContentFeeds();
+    void testLazyContentCacheAndMetadata();
 
 private:
     void seedData();
@@ -946,6 +947,48 @@ void ArticleListModelTest::testAutoFullContentFeeds()
 
     Settings::self()->setAutoFullContentFeeds({});
     Settings::self()->save();
+}
+
+void ArticleListModelTest::testLazyContentCacheAndMetadata()
+{
+    DatabaseManager::instance().clearAllData();
+    Feed f1{1, QStringLiteral("F1"), {}, {}, 1, 0};
+    DatabaseManager::instance().saveFeeds({f1});
+
+    const QDateTime pub = QDateTime::fromString(QStringLiteral("2026-04-07T15:30:00Z"), Qt::ISODate);
+    Article a1;
+    a1.id = 1;
+    a1.feedId = 1;
+    a1.title = QStringLiteral("Lazy Article");
+    a1.content = QStringLiteral("<p>Initial lazy body</p>");
+    a1.publishedAt = pub;
+    a1.status = ArticleStatus::Unread;
+    DatabaseManager::instance().saveArticles({a1});
+
+    ArticleListModel model;
+    QCOMPARE(model.rowCount(), 1);
+
+    // FormattedDateRole populated in C++
+    const QString formattedDate = model.data(model.index(0, 0), ArticleListModel::FormattedDateRole).toString();
+    QVERIFY(!formattedDate.isEmpty());
+
+    // getMetadata omits content
+    const QVariantMap meta = model.getMetadata(0);
+    QVERIFY(!meta.isEmpty());
+    QVERIFY(!meta.contains(QStringLiteral("content")));
+    QCOMPARE(meta.value(QStringLiteral("title")).toString(), QStringLiteral("Lazy Article"));
+    QVERIFY(model.getMetadata(-1).isEmpty());
+    QVERIFY(model.getMetadata(99).isEmpty());
+
+    // ContentRole and get() lazily fetch and cache HTML
+    QCOMPARE(model.data(model.index(0, 0), ArticleListModel::ContentRole).toString(), QStringLiteral("<p>Initial lazy body</p>"));
+    QCOMPARE(model.get(0).value(QStringLiteral("content")).toString(), QStringLiteral("<p>Initial lazy body</p>"));
+
+    // Updating DB directly returns cached content until invalidated by onArticleContentUpdated
+    DatabaseManager::instance().updateArticleContent(1, QStringLiteral("<p>Updated lazy body</p>"));
+    QCOMPARE(model.data(model.index(0, 0), ArticleListModel::ContentRole).toString(), QStringLiteral("<p>Initial lazy body</p>"));
+    model.onArticleContentUpdated(1);
+    QCOMPARE(model.data(model.index(0, 0), ArticleListModel::ContentRole).toString(), QStringLiteral("<p>Updated lazy body</p>"));
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

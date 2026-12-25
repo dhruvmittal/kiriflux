@@ -991,16 +991,22 @@ static void appendArticleFromAndFilter(QString& sql,
     appendArticleFilter(sql, binds, feedId, categoryId, status, filterStarred);
 }
 
-QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, int limit, int offset, const QString& searchQuery) const
+QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, int limit, int offset, const QString& searchQuery, bool includeContent) const
 {
     QList<Article> articles;
     QSqlQuery query(getDb());
 
-    QString sql = QStringLiteral(
-        "SELECT a.id, a.feed_id, a.title, a.author, a.content, a.url, a.published_at, a.status, a.starred, "
-        "f.title as feed_title, f.site_url, "
-        "COALESCE(f.icon_id, 0) as feed_icon_id, "
-        "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon ");
+    QString sql = includeContent
+        ? QStringLiteral(
+              "SELECT a.id, a.feed_id, a.title, a.author, a.content, a.url, a.published_at, a.status, a.starred, "
+              "f.title as feed_title, f.site_url, "
+              "COALESCE(f.icon_id, 0) as feed_icon_id, "
+              "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon ")
+        : QStringLiteral(
+              "SELECT a.id, a.feed_id, a.title, a.author, '' AS content, a.url, a.published_at, a.status, a.starred, "
+              "f.title as feed_title, f.site_url, "
+              "COALESCE(f.icon_id, 0) as feed_icon_id, "
+              "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon ");
     QList<QVariant> binds;
     appendArticleFromAndFilter(sql, binds, feedId, categoryId, filterStatus, filterStarred, searchQuery);
     sql += QStringLiteral("ORDER BY a.published_at DESC, a.id DESC ");
@@ -1021,6 +1027,17 @@ QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, Ar
         }
     }
     return articles;
+}
+
+QString DatabaseManager::getArticleContent(qint64 id) const
+{
+    QSqlQuery query(getDb());
+    query.prepare(QStringLiteral("SELECT content FROM articles WHERE id = ?"));
+    query.addBindValue(id);
+    if (query.exec() && query.next()) {
+        return query.value(0).toString();
+    }
+    return {};
 }
 
 int DatabaseManager::countArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, const QString& searchQuery) const

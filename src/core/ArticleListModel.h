@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QCache>
 #include "DatabaseManager.h"
 
 class SyncEngine;
@@ -32,7 +33,8 @@ public:
         FeedTitleRole,
         FeedSiteUrlRole,
         FeedIconIdRole,
-        FeedHasIconRole
+        FeedHasIconRole,
+        FormattedDateRole
     };
     Q_ENUM(Roles)
 
@@ -79,6 +81,7 @@ public slots:
     Q_INVOKABLE bool isAutoFullContentFeed(qint64 feedId) const;
     Q_INVOKABLE void toggleAutoFullContentFeed(qint64 feedId);
     Q_INVOKABLE QVariantMap get(int row) const;
+    Q_INVOKABLE QVariantMap getMetadata(int row) const;
     Q_INVOKABLE QVariantMap getById(qint64 id) const;
     Q_INVOKABLE qint64 idAt(int row) const;
 
@@ -95,9 +98,11 @@ signals:
 
 private:
     void applyBulkMarkRead(const QList<qint64>& unreadIds);
+    QString resolveContent(const Article& article) const;
 
     SyncEngine *m_syncEngine{nullptr};
     QList<Article> m_articles;
+    mutable QCache<qint64, QString> m_contentCache{64};
     qint64 m_currentFeedId = -1; // -1 for "All Articles"
     qint64 m_currentCategoryId = -1;
     QString m_filterMode = QStringLiteral("all"); // "all", "unread", or "starred"
