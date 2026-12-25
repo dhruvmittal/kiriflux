@@ -25,6 +25,7 @@ Kirigami.Page {
     property string author: ""
     property var publishedAt: null
     property bool isUnread: false
+    property bool isStarred: false
     property string articleUrl: ""
     property var articleId: null
     property var articleFeedId: null
@@ -202,6 +203,7 @@ Kirigami.Page {
         root.author = article.author || "";
         root.publishedAt = article.publishedAt || null;
         root.isUnread = (article.status === "unread");
+        root.isStarred = Boolean(article.starred);
         root.articleUrl = article.url || "";
         return true;
     }
@@ -238,11 +240,13 @@ Kirigami.Page {
         root.author = "";
         root.publishedAt = null;
         root.isUnread = false;
+        root.isStarred = false;
         root.articleUrl = "";
     }
 
     function syncUpdates(modelData) {
         root.isUnread = (modelData.status === "unread");
+        root.isStarred = Boolean(modelData.starred);
         if (modelData.content !== undefined && modelData.content !== root.articleContent) {
             root.articleContent = modelData.content;
             if (!articleListModel.continuousFlow) {
@@ -457,12 +461,15 @@ Kirigami.Page {
         },
         Kirigami.Action {
             id: starAction
-            text: i18n("Star")
-            icon.name: "favorite"
+            text: root.isStarred ? i18n("Unstar") : i18n("Star")
+            icon.name: root.isStarred ? "rating" : "favorite"
+            checkable: true
+            checked: root.isStarred
             enabled: root.articleId !== null
             onTriggered: {
                 if (root.articleId !== null) {
                     articleListModel.toggleStarredById(root.articleId);
+                    root.isStarred = !root.isStarred;
                 }
             }
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly

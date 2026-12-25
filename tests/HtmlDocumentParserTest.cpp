@@ -255,6 +255,33 @@ private slots:
         QCOMPARE(bridge.resolveUrl(QStringLiteral("/p.jpg"), QStringLiteral("https://example.com/a/b")), QStringLiteral("https://example.com/p.jpg"));
         bridge.clearCache();
     }
+
+    void testInlineImageClampingAndDlGalleryUnwrap()
+    {
+        const QUrl base(QStringLiteral("https://example.com/post/"));
+        const ReaderTheme theme = makeTheme(false, 720);
+
+        const QString listImgHtml = QStringLiteral(
+            "<ul><li><a href=\"https://example.com/full.jpg\">"
+            "<img width=\"1920\" height=\"1354\" src=\"https://example.com/big.jpg\">"
+            "</a></li></ul>");
+        const ReaderDocument listDoc = parseReaderDocument(listImgHtml, base, theme);
+        QCOMPARE(listDoc.blocks.size(), 1);
+        QCOMPARE(listDoc.blocks.at(0).type, ReaderBlock::Type::RichText);
+        QVERIFY(listDoc.blocks.at(0).html.contains(QLatin1String("width=\"720\"")));
+        QVERIFY(listDoc.blocks.at(0).html.contains(QLatin1String("height=\"508\"")));
+        QVERIFY(listDoc.blocks.at(0).html.contains(QLatin1String("image://kiriflux/img/maxw=720/")));
+
+        const QString dlGalleryHtml = QStringLiteral(
+            "<dl><dt><a href=\"https://example.com/g.jpg\">"
+            "<img src=\"https://example.com/g.jpg\" width=\"1920\" height=\"1354\">"
+            "</a></dt></dl>");
+        const ReaderDocument dlDoc = parseReaderDocument(dlGalleryHtml, base, theme);
+        QCOMPARE(dlDoc.blocks.size(), 1);
+        QCOMPARE(dlDoc.blocks.at(0).type, ReaderBlock::Type::Image);
+        QCOMPARE(dlDoc.blocks.at(0).intrinsicWidth, 1920);
+        QCOMPARE(dlDoc.blocks.at(0).intrinsicHeight, 1354);
+    }
 };
 
 QTEST_GUILESS_MAIN(HtmlDocumentParserTest)

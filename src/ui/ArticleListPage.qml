@@ -465,6 +465,16 @@ Kirigami.Page {
                                 color: delegate.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
                             }
                         }
+
+                        Kirigami.Icon {
+                            source: "rating"
+                            visible: model.starred
+                            implicitWidth: 14
+                            implicitHeight: 14
+                            color: delegate.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.neutralTextColor
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 3
+                        }
                     }
                 }
 

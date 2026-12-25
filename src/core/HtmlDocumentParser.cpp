@@ -680,6 +680,18 @@ private:
         }
     }
 
+    static void clampDimensions(int w, int h, int maxW, int &outW, int &outH)
+    {
+        outW = w;
+        outH = h;
+        if (maxW > 0 && outW > maxW) {
+            if (outH > 0) {
+                outH = qMax(1, qRound(static_cast<double>(outH) * maxW / outW));
+            }
+            outW = maxW;
+        }
+    }
+
     void serializeTableHtml(lxb_dom_node_t *node, QString &out)
     {
         if (node->type == LXB_DOM_NODE_TYPE_TEXT) {
@@ -715,10 +727,14 @@ private:
             const QString src = resolveImgSrc(el, m_baseUrl);
             const int w = parseDimensionAttr(getAttr(el, "width"));
             const int h = parseDimensionAttr(getAttr(el, "height"));
-            if (w > 0) out.append(QStringLiteral(" width=\"%1\"").arg(w));
-            if (h > 0) out.append(QStringLiteral(" height=\"%1\"").arg(h));
+            int outW = 0;
+            int outH = 0;
+            clampDimensions(w, h, m_theme.maxMediaWidth, outW, outH);
+            const int provW = (outW > 0) ? outW : m_theme.maxMediaWidth;
+            if (outW > 0) out.append(QStringLiteral(" width=\"%1\"").arg(outW));
+            if (outH > 0) out.append(QStringLiteral(" height=\"%1\"").arg(outH));
             if (!src.isEmpty()) {
-                out.append(QStringLiteral(" src=\"") + escapeAttr(toProviderImageUrl(src, w > 0 ? 0 : m_theme.maxMediaWidth)) + QLatin1Char('"'));
+                out.append(QStringLiteral(" src=\"") + escapeAttr(toProviderImageUrl(src, provW)) + QLatin1Char('"'));
             }
             out.append(QLatin1Char('>'));
             return;
@@ -760,10 +776,14 @@ private:
             if (src.isEmpty() || (h > 0 && h <= 1)) {
                 return;
             }
-            const QString prov = (w > 0) ? toProviderImageUrl(src) : toProviderImageUrl(src, m_theme.maxMediaWidth);
+            int outW = 0;
+            int outH = 0;
+            clampDimensions(w, h, m_theme.maxMediaWidth, outW, outH);
+            const int provW = (outW > 0) ? outW : m_theme.maxMediaWidth;
+            const QString prov = toProviderImageUrl(src, provW);
             out.append(QStringLiteral("<a href=\"kiriflux-img:") + QString::fromUtf8(QUrl::toPercentEncoding(src)) + QStringLiteral("\"><img"));
-            if (w > 0) out.append(QStringLiteral(" width=\"%1\"").arg(w));
-            if (h > 0) out.append(QStringLiteral(" height=\"%1\"").arg(h));
+            if (outW > 0) out.append(QStringLiteral(" width=\"%1\"").arg(outW));
+            if (outH > 0) out.append(QStringLiteral(" height=\"%1\"").arg(outH));
             out.append(QStringLiteral(" src=\"") + escapeAttr(prov) + QStringLiteral("\"></a>"));
             if (!(w > 0 && w <= 64)) {
                 const QString cap = getAttr(el, "title").isEmpty() ? getAttr(el, "alt") : getAttr(el, "title");
@@ -1115,7 +1135,8 @@ private:
 
             if ((t == QLatin1String("div") || t == QLatin1String("section") || t == QLatin1String("article")
                  || t == QLatin1String("main") || t == QLatin1String("header") || t == QLatin1String("footer")
-                 || t == QLatin1String("center") || t == QLatin1String("p"))
+                 || t == QLatin1String("center") || t == QLatin1String("p")
+                 || t == QLatin1String("dl") || t == QLatin1String("dt") || t == QLatin1String("dd"))
                 && nodeHasSplitChild(c)) {
                 processChildren(c);
                 continue;
