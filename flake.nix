@@ -36,7 +36,7 @@
             kdePackages.extra-cmake-modules
           ];
 
-          buildInputs = with pkgs.kdePackages; [
+          buildInputs = (with pkgs.kdePackages; [
             qtbase
             qtdeclarative
             qtsvg
@@ -47,6 +47,7 @@
             qqc2-desktop-style
             qqc2-breeze-style
             sonnet
+            syntax-highlighting
             kconfig
             ki18n
             kcoreaddons
@@ -56,6 +57,8 @@
             plasma-integration
             breeze
             breeze-icons
+          ]) ++ [
+            pkgs.lexbor
           ];
 
           cmakeFlags = [

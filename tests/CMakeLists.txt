@@ -32,6 +32,7 @@ kiriflux_add_test(BatchSyncTest)
 kiriflux_add_test(SettingsManagerTest)
 kiriflux_add_test(NetworkManagerTest)
 kiriflux_add_test(ImagePrefetchTest)
+kiriflux_add_test(HtmlDocumentParserTest)
 kiriflux_add_test(ReaderHtmlTest)
 target_compile_definitions(ReaderHtmlTest PRIVATE KIRIFLUX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 

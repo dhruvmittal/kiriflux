@@ -6,6 +6,7 @@
 #include "ArticleListModel.h"
 #include "CategoryListModel.h"
 #include "SidebarModel.h"
+#include "ReaderBridge.h"
 #include "NetworkManager.h"
 #include "kiriflux.h"
 #include <KAboutData>
@@ -45,6 +46,7 @@ bool AppController::init()
     m_articleListModel = new ArticleListModel(m_syncEngine, this);
     m_categoryListModel = new CategoryListModel(m_syncEngine, this);
     m_sidebarModel = new SidebarModel(m_categoryListModel, m_feedListModel, this);
+    m_readerBridge = new ReaderBridge(this);
 
     m_syncEngine->startIntervalSync();
     QTimer::singleShot(2000, m_syncEngine, &SyncEngine::startStartupSync);
@@ -65,4 +67,5 @@ void AppController::registerContextProperties(QQmlApplicationEngine* engine)
     ctx->setContextProperty(QStringLiteral("articleListModel"), m_articleListModel);
     ctx->setContextProperty(QStringLiteral("categoryListModel"), m_categoryListModel);
     ctx->setContextProperty(QStringLiteral("sidebarModel"), m_sidebarModel);
+    ctx->setContextProperty(QStringLiteral("readerBridge"), m_readerBridge);
 }

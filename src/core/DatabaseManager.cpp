@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DatabaseManager.h"
+#include "HtmlDocumentParser.h"
 
 #include <QCoreApplication>
 #include <QStandardPaths>
@@ -18,26 +19,7 @@ static constexpr int kSqlBatchSize = 500;
 
 static QString stripHtmlForFts(const QString& html)
 {
-    if (html.isEmpty()) {
-        return {};
-    }
-    static const QRegularExpression scriptStyleRe(
-        QStringLiteral("<(script|style)[^>]*>.*?</\\1>"),
-        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
-    static const QRegularExpression tagRe(QStringLiteral("<[^>]*>"));
-    static const QRegularExpression whitespaceRe(QStringLiteral("\\s+"));
-
-    QString out = html;
-    out.replace(scriptStyleRe, QStringLiteral(" "));
-    out.replace(tagRe, QStringLiteral(" "));
-    out.replace(QLatin1String("&amp;"), QLatin1String("&"));
-    out.replace(QLatin1String("&lt;"), QLatin1String("<"));
-    out.replace(QLatin1String("&gt;"), QLatin1String(">"));
-    out.replace(QLatin1String("&quot;"), QLatin1String("\""));
-    out.replace(QLatin1String("&#39;"), QLatin1String("'"));
-    out.replace(QLatin1String("&nbsp;"), QLatin1String(" "));
-    out.replace(whitespaceRe, QStringLiteral(" "));
-    return out.trimmed();
+    return HtmlDocumentParser::stripHtmlToPlainText(html);
 }
 
 static QString buildFtsQuery(const QString& rawQuery)

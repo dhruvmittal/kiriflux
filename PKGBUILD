@@ -16,12 +16,14 @@ depends=(
   'ki18n'
   'kimageformats'
   'kirigami'
+  'lexbor'
   'qt6-base'
   'qt6-declarative'
   'qt6-imageformats'
   'qt6-svg'
   'qt6-wayland'
   'qt6-webengine'
+  'syntax-highlighting'
 )
 makedepends=(
   'cmake'

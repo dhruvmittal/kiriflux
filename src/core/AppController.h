@@ -9,6 +9,7 @@ class FeedListModel;
 class ArticleListModel;
 class CategoryListModel;
 class SidebarModel;
+class ReaderBridge;
 class SyncEngine;
 
 class AppController : public QObject
@@ -26,6 +27,7 @@ public:
     ArticleListModel* articleListModel() const { return m_articleListModel; }
     CategoryListModel* categoryListModel() const { return m_categoryListModel; }
     SidebarModel* sidebarModel() const { return m_sidebarModel; }
+    ReaderBridge* readerBridge() const { return m_readerBridge; }
 
 private:
     SyncEngine *m_syncEngine{nullptr};
@@ -33,4 +35,5 @@ private:
     ArticleListModel *m_articleListModel{nullptr};
     CategoryListModel *m_categoryListModel{nullptr};
     SidebarModel *m_sidebarModel{nullptr};
+    ReaderBridge *m_readerBridge{nullptr};
 };

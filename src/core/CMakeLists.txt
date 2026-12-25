@@ -9,6 +9,8 @@ set(kiriflux_core_SRCS
     ArticleListModel.cpp
     CategoryListModel.cpp
     SidebarModel.cpp
+    HtmlDocumentParser.cpp
+    ReaderBridge.cpp
     KirifluxLogging.cpp
     NetworkManager.cpp
 )
@@ -27,6 +29,9 @@ target_link_libraries(kiriflux_core PUBLIC
     KF6::ConfigGui
     KF6::CoreAddons
     KF6::I18n
+    KF6::SyntaxHighlighting
+    ${LEXBOR_LIBRARY}
 )
 
 target_include_directories(kiriflux_core PUBLIC ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(kiriflux_core PRIVATE ${LEXBOR_INCLUDE_DIR})

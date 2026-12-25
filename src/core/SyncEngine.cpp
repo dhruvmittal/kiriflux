@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SyncEngine.h"
 #include "DatabaseManager.h"
+#include "HtmlDocumentParser.h"
 #include "KirifluxLogging.h"
 #include "NetworkManager.h"
 #include "kiriflux.h"
@@ -59,27 +60,7 @@ void abortReplies(QList<QPointer<QNetworkReply>>& list)
 
 bool hasMeaningfulHtmlContent(const QString& html)
 {
-    if (html.trimmed().isEmpty()) {
-        return false;
-    }
-    static const QRegularExpression mediaRe(
-        QStringLiteral("<(?:img|video|iframe)\\b"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (mediaRe.match(html).hasMatch()) {
-        return true;
-    }
-    static const QRegularExpression scriptStyleRe(
-        QStringLiteral("<(script|style)[^>]*>.*?</\\1>"),
-        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
-    static const QRegularExpression tagRe(QStringLiteral("<[^>]*>"));
-    static const QRegularExpression nbspRe(
-        QStringLiteral("&nbsp;|&#160;|&#xA0;"),
-        QRegularExpression::CaseInsensitiveOption);
-    QString text = html;
-    text.remove(scriptStyleRe);
-    text.remove(tagRe);
-    text.replace(nbspRe, QStringLiteral(" "));
-    return !text.trimmed().isEmpty();
+    return HtmlDocumentParser::hasMeaningfulHtmlContent(html);
 }
 
 } // namespace
@@ -166,29 +147,7 @@ void SyncEngine::setPushDebounceMs(int ms)
 
 QList<QUrl> SyncEngine::extractImageUrls(const QString& html, const QUrl& baseUrl)
 {
-    static const QRegularExpression imgRegex(
-        QStringLiteral("<img\\b[^>]*?\\ssrc=[\"']([^\"']+)[\"']"),
-        QRegularExpression::CaseInsensitiveOption);
-
-    QList<QUrl> urls;
-    QSet<QUrl> seen;
-    auto it = imgRegex.globalMatch(html);
-    while (it.hasNext()) {
-        QString raw = it.next().captured(1).trimmed();
-        if (raw.isEmpty()) {
-            continue;
-        }
-        raw.replace(QLatin1String("&amp;"), QLatin1String("&"), Qt::CaseInsensitive);
-
-        const QUrl rawUrl(raw);
-        const QUrl resolved = baseUrl.isValid() ? baseUrl.resolved(rawUrl) : rawUrl;
-        const bool validScheme = (resolved.scheme() == QLatin1String("http") || resolved.scheme() == QLatin1String("https"));
-        if (resolved.isValid() && validScheme && !resolved.host().isEmpty() && !seen.contains(resolved)) {
-            seen.insert(resolved);
-            urls.append(resolved);
-        }
-    }
-    return urls;
+    return HtmlDocumentParser::extractImageUrls(html, baseUrl);
 }
 
 QString SyncEngine::lastSyncTimeText() const
