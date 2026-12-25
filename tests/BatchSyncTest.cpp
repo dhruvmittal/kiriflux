@@ -1458,6 +1458,32 @@ void BatchSyncTest::testClientEdgeCases()
     heldGet({200, "[]"});
     QTRY_VERIFY_WITH_TIMEOUT(reply.isNull(), 3000);
     QVERIFY(!cbAfterDestroy);
+
+    // 4. Large (>= 16 KB) JSON payload is parsed off the GUI thread and delivered back cleanly
+    {
+        const QString bigContent = QString(20000, QLatin1Char('x'));
+        const QByteArray bigPayload = makeEntriesPageJson({
+            makeEntryJson(9001, 10, QStringLiteral("Large Entry"), QStringLiteral("unread"), false,
+                          QStringLiteral("2026-04-07T12:00:00Z"), bigContent)
+        }, 1);
+        QVERIFY(bigPayload.size() >= 16384);
+
+        stub.asyncHandler = {};
+        stub.handler = [bigPayload](const HttpRequest& req) -> HttpResponse {
+            if (req.path == "/v1/entries") return {200, bigPayload};
+            return {404, "{}"};
+        };
+
+        bool largeDone = false;
+        bool largeOk = false;
+        client.fetchEntriesPage(stub.baseUrl(), QStringLiteral("k"), QStringLiteral("/v1/entries"), QUrlQuery{}, &ctx,
+                                [&](const EntriesPage& page, const std::optional<ApiError>& err) {
+            largeOk = !err.has_value() && page.entries.size() == 1 && page.entries.first().id == 9001;
+            largeDone = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(largeDone, 3000);
+        QVERIFY(largeOk);
+    }
 }
 
 void BatchSyncTest::testFailedIconBackoffAndNoOpPrefetch()

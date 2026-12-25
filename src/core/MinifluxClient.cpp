@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MinifluxClient.h"
 #include "KirifluxLogging.h"
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QLocale>
+#include <QMetaObject>
+#include <QThreadPool>
 #include <QTimeZone>
 #include <QTimer>
 #include <algorithm>
@@ -141,7 +144,8 @@ QPointer<QNetworkReply> MinifluxClient::sendJsonRequest(bool isPut, const QStrin
     // Always clean up reply even if ctx is destroyed while request is in flight.
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
 
-    connect(reply, &QNetworkReply::finished, target, [reply, endpoint, cb = std::move(cb)]() {
+    QPointer<QObject> targetGuard(target);
+    connect(reply, &QNetworkReply::finished, target, [reply, endpoint, targetGuard, cb = std::move(cb)]() {
         const QVariant statusAttr = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
         const int httpStatus = statusAttr.isValid() ? statusAttr.toInt() : 0;
         const qint64 serverEpoch = parseHttpDateEpoch(reply->rawHeader("Date"));
@@ -176,24 +180,45 @@ QPointer<QNetworkReply> MinifluxClient::sendJsonRequest(bool isPut, const QStrin
             return;
         }
 
-        const QByteArray rawBody = reply->readAll();
-        QJsonParseError parseError;
-        const QJsonDocument doc = QJsonDocument::fromJson(rawBody, &parseError);
-        if (parseError.error != QJsonParseError::NoError) {
-            qCWarning(KIRIFLUX_SYNC) << "Invalid JSON on" << endpoint
-                                     << "HTTP" << httpStatus << ":" << parseError.errorString();
-            ApiError err;
-            err.httpStatus = httpStatus;
-            err.message = tr("Invalid JSON response: %1").arg(parseError.errorString());
-            if (cb) {
-                cb(QJsonDocument{}, httpStatus, serverEpoch, err);
+        auto deliverParsed = [endpoint, httpStatus, serverEpoch](const QJsonDocument& doc, const QJsonParseError& parseError, const JsonCallback& callback) {
+            if (parseError.error != QJsonParseError::NoError) {
+                qCWarning(KIRIFLUX_SYNC) << "Invalid JSON on" << endpoint
+                                         << "HTTP" << httpStatus << ":" << parseError.errorString();
+                ApiError err;
+                err.httpStatus = httpStatus;
+                err.message = tr("Invalid JSON response: %1").arg(parseError.errorString());
+                if (callback) {
+                    callback(QJsonDocument{}, httpStatus, serverEpoch, err);
+                }
+                return;
             }
+            if (callback) {
+                callback(doc, httpStatus, serverEpoch, std::nullopt);
+            }
+        };
+
+        const QByteArray rawBody = reply->readAll();
+        constexpr qsizetype kAsyncJsonThresholdBytes = 16384;
+        if (rawBody.size() >= kAsyncJsonThresholdBytes && targetGuard && !QCoreApplication::closingDown()) {
+            QThreadPool::globalInstance()->start([rawBody, targetGuard, deliverParsed, cb]() {
+                QJsonParseError parseError;
+                const QJsonDocument doc = QJsonDocument::fromJson(rawBody, &parseError);
+                if (!targetGuard || QCoreApplication::closingDown()) {
+                    return;
+                }
+                QMetaObject::invokeMethod(targetGuard.data(), [targetGuard, doc, parseError, deliverParsed, cb]() {
+                    if (!targetGuard) {
+                        return;
+                    }
+                    deliverParsed(doc, parseError, cb);
+                }, Qt::QueuedConnection);
+            });
             return;
         }
 
-        if (cb) {
-            cb(doc, httpStatus, serverEpoch, std::nullopt);
-        }
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(rawBody, &parseError);
+        deliverParsed(doc, parseError, cb);
     });
 
     return QPointer<QNetworkReply>(reply);
