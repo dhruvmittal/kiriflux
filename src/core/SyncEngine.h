@@ -5,12 +5,14 @@
 #include <QList>
 #include <QNetworkReply>
 #include <QObject>
-#include <QPair>
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
 #include <QUrl>
+#include <functional>
 #include "MinifluxClient.h"
+
+class OutboxPusher;
 
 class SyncEngine : public QObject
 {
@@ -19,6 +21,16 @@ class SyncEngine : public QObject
     Q_PROPERTY(QString lastSyncTimeText READ lastSyncTimeText NOTIFY syncFinished)
 
 public:
+    enum class SyncState {
+        Idle,
+        WaitingForPush,
+        PushingOutbox,
+        PullingMetadata,
+        Bootstrapping,
+        PullingDelta,
+        VerifyingCounters
+    };
+
     explicit SyncEngine(QObject *parent = nullptr);
     ~SyncEngine() override;
 
@@ -56,20 +68,12 @@ signals:
     void syncError(const QString& message);
 
 private:
-    struct StatusBatch {
-        QString status;
-        QList<PendingAction> actions;
-    };
-
+    void setState(SyncState newState);
     void performSync();
     void cancelPush();
 
-    void startPush(bool isSyncPhase, quint64 syncGen = 0);
-    void processNextStatusChunk(quint64 pushGen, bool isSyncPhase, quint64 syncGen);
-    void processNextStarredAction(quint64 pushGen, bool isSyncPhase, quint64 syncGen);
-    void handlePushError(const ApiError& err, bool isSyncPhase, bool treat404AsTerminal, const std::function<void()>& onTerminal);
-    void finishPushPass(bool isSyncPhase, quint64 syncGen);
-    bool hasNewerPendingActions() const;
+    void handlePushCompleted(bool isSyncPhase, quint64 syncGen, bool hadChanges);
+    void handlePushError(const ApiError& error, bool isSyncPhase, quint64 syncGen);
 
     void fetchCategoriesAndFeeds(quint64 syncGen, const QString& apiUrl, const QString& apiKey, std::function<void(const QList<Category>&, const QList<Feed>&)> onSuccess);
     void startPullPhase(quint64 syncGen);
@@ -94,17 +98,15 @@ private:
     void processIconQueue();
 
     MinifluxClient *m_client = nullptr;
+    OutboxPusher *m_outboxPusher = nullptr;
     QTimer *m_syncTimer = nullptr;
-    QTimer *m_pushDebounceTimer = nullptr;
     QTimer *m_errorThrottleTimer = nullptr;
 
     quint64 m_syncGen = 0;
-    quint64 m_pushGen = 0;
     quint64 m_iconGen = 0;
     quint64 m_contentGen = 0;
 
     QList<QPointer<QNetworkReply>> m_syncReplies;
-    QList<QPointer<QNetworkReply>> m_outboxReplies;
     QList<QPointer<QNetworkReply>> m_iconReplies;
     QList<QPointer<QNetworkReply>> m_contentReplies;
     QSet<qint64> m_inFlightContentIds;
@@ -112,22 +114,12 @@ private:
 
     int m_pageLimit = 200;
     int m_escapeHatchThreshold = 1000;
-    int m_pushChunkSize = 500;
-    int m_pushDebounceMs = 1000;
 
-    bool m_isSyncing = false;
+    SyncState m_state = SyncState::Idle;
     bool m_isManualSync = false;
     bool m_isStartupSync = false;
     bool m_hasChanges = false;
     qint64 m_syncStartServerEpoch = 0;
-
-    bool m_pushInFlight = false;
-    bool m_pushOwnedBySync = false;
-    bool m_syncWaitingForPush = false;
-    bool m_pushDirtyWhileInFlight = false;
-    QList<StatusBatch> m_statusBatches;
-    QList<PendingAction> m_starredQueue;
-    QHash<QPair<qint64, QString>, qint64> m_pushSnapshotRevisions;
 
     QSet<qint64> m_bootstrapUnreadIds;
     QSet<qint64> m_bootstrapStarredIds;

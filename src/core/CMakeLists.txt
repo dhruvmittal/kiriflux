@@ -4,6 +4,7 @@ set(kiriflux_core_SRCS
     AppController.cpp
     DatabaseManager.cpp
     MinifluxClient.cpp
+    OutboxPusher.cpp
     SyncEngine.cpp
     FeedListModel.cpp
     ArticleListModel.cpp

@@ -4,6 +4,7 @@
 #include "HtmlDocumentParser.h"
 #include "KirifluxLogging.h"
 #include "NetworkManager.h"
+#include "OutboxPusher.h"
 #include "kiriflux.h"
 #include <QDateTime>
 #include <QLocale>
@@ -68,22 +69,18 @@ bool hasMeaningfulHtmlContent(const QString& html)
 SyncEngine::SyncEngine(QObject *parent)
     : QObject(parent)
     , m_client(new MinifluxClient(this))
+    , m_outboxPusher(new OutboxPusher(m_client, this))
     , m_syncTimer(new QTimer(this))
-    , m_pushDebounceTimer(new QTimer(this))
     , m_errorThrottleTimer(new QTimer(this))
 {
-    m_pushDebounceTimer->setInterval(m_pushDebounceMs);
-    m_pushDebounceTimer->setSingleShot(true);
-    connect(m_pushDebounceTimer, &QTimer::timeout, this, [this]() {
-        if (m_pushInFlight) {
-            m_pushDirtyWhileInFlight = true;
-            return;
-        }
-        if (m_isSyncing) {
-            return;
-        }
-        startPush(/*isSyncPhase=*/false);
-    });
+    connect(m_outboxPusher, &OutboxPusher::articleStatusUpdated,
+            this, &SyncEngine::articleStatusUpdated);
+    connect(m_outboxPusher, &OutboxPusher::articleBookmarkToggled,
+            this, &SyncEngine::articleBookmarkToggled);
+    connect(m_outboxPusher, &OutboxPusher::pushCompleted,
+            this, &SyncEngine::handlePushCompleted);
+    connect(m_outboxPusher, &OutboxPusher::pushError,
+            this, &SyncEngine::handlePushError);
 
     m_errorThrottleTimer->setSingleShot(true);
     m_errorThrottleTimer->setInterval(5000);
@@ -91,7 +88,7 @@ SyncEngine::SyncEngine(QObject *parent)
     QNetworkInformation::loadDefaultBackend();
     m_syncTimer->setTimerType(Qt::VeryCoarseTimer);
     connect(m_syncTimer, &QTimer::timeout, this, [this]() {
-        if (m_isSyncing) {
+        if (isSyncing()) {
             return;
         }
         if (auto *ni = QNetworkInformation::instance()) {
@@ -121,7 +118,18 @@ SyncEngine::~SyncEngine()
 
 bool SyncEngine::isSyncing() const
 {
-    return m_isSyncing;
+    return m_state != SyncState::Idle;
+}
+
+void SyncEngine::setState(SyncState newState)
+{
+    const bool wasSyncing = (m_state != SyncState::Idle);
+    m_state = newState;
+    const bool nowSyncing = (m_state != SyncState::Idle);
+    m_outboxPusher->setStandaloneBlocked(nowSyncing);
+    if (wasSyncing != nowSyncing) {
+        emit syncStatusChanged();
+    }
 }
 
 void SyncEngine::setPageLimit(int limit)
@@ -136,13 +144,12 @@ void SyncEngine::setEscapeHatchThreshold(int threshold)
 
 void SyncEngine::setPushChunkSize(int chunk)
 {
-    m_pushChunkSize = qMax(1, chunk);
+    m_outboxPusher->setPushChunkSize(chunk);
 }
 
 void SyncEngine::setPushDebounceMs(int ms)
 {
-    m_pushDebounceMs = qMax(0, ms);
-    m_pushDebounceTimer->setInterval(m_pushDebounceMs);
+    m_outboxPusher->setPushDebounceMs(ms);
 }
 
 QList<QUrl> SyncEngine::extractImageUrls(const QString& html, const QUrl& baseUrl)
@@ -170,7 +177,7 @@ void SyncEngine::startIntervalSync()
 
 void SyncEngine::startStartupSync()
 {
-    if (m_isSyncing) {
+    if (isSyncing()) {
         return;
     }
     m_isManualSync = false;
@@ -180,7 +187,7 @@ void SyncEngine::startStartupSync()
 
 void SyncEngine::forceSync()
 {
-    if (m_isSyncing) {
+    if (isSyncing()) {
         return;
     }
     m_failedIconFeedIds.clear();
@@ -191,44 +198,21 @@ void SyncEngine::forceSync()
 
 void SyncEngine::schedulePush()
 {
-    if (m_pushInFlight) {
-        m_pushDirtyWhileInFlight = true;
-        return;
-    }
-    m_pushDebounceTimer->start(m_pushDebounceMs);
+    m_outboxPusher->schedulePush();
 }
 
 void SyncEngine::cancelPush()
 {
-    m_pushDebounceTimer->stop();
-    ++m_pushGen;
-    m_pushInFlight = false;
-    m_pushOwnedBySync = false;
-    m_pushDirtyWhileInFlight = false;
-    m_statusBatches.clear();
-    m_starredQueue.clear();
-    m_pushSnapshotRevisions.clear();
-    abortReplies(m_outboxReplies);
+    m_outboxPusher->cancelPush();
 }
 
 void SyncEngine::cancelSync()
 {
     ++m_syncGen;
-    m_syncWaitingForPush = false;
-    if (m_pushOwnedBySync) {
-        ++m_pushGen;
-        m_pushInFlight = false;
-        m_pushOwnedBySync = false;
-        m_pushDirtyWhileInFlight = false;
-        m_statusBatches.clear();
-        m_starredQueue.clear();
-        m_pushSnapshotRevisions.clear();
-    }
+    m_outboxPusher->cancelSyncOwnedPush();
 
     abortReplies(m_syncReplies);
 
-    const bool wasSyncing = m_isSyncing;
-    m_isSyncing = false;
     m_isManualSync = false;
     m_isStartupSync = false;
     m_hasChanges = false;
@@ -237,15 +221,12 @@ void SyncEngine::cancelSync()
     m_bootstrapStarredIds.clear();
     m_deltaLastId = 0;
 
-    if (wasSyncing) {
-        emit syncStatusChanged();
-    }
+    setState(SyncState::Idle);
 }
 
 void SyncEngine::shutdown()
 {
     m_syncTimer->stop();
-    m_pushDebounceTimer->stop();
     m_errorThrottleTimer->stop();
 
     cancelSync();
@@ -303,14 +284,13 @@ void SyncEngine::resetAndResync()
         return;
     }
 
-    m_isSyncing = true;
     m_isManualSync = true;
     m_isStartupSync = false;
     m_hasChanges = false;
     m_syncStartServerEpoch = 0;
     const quint64 syncGen = ++m_syncGen;
 
-    emit syncStatusChanged();
+    setState(SyncState::PullingMetadata);
     emit syncStarted();
 
     fetchCategoriesAndFeeds(
@@ -327,7 +307,7 @@ void SyncEngine::resetAndResync()
 
 void SyncEngine::performSync()
 {
-    if (m_isSyncing) {
+    if (isSyncing()) {
         return;
     }
 
@@ -348,280 +328,63 @@ void SyncEngine::performSync()
         DatabaseManager::instance().clearAllData();
     }
 
-    m_pushDebounceTimer->stop();
-    m_isSyncing = true;
+    m_outboxPusher->stopDebounce();
     m_hasChanges = false;
     m_syncStartServerEpoch = 0;
     const quint64 syncGen = ++m_syncGen;
 
-    emit syncStatusChanged();
-    emit syncStarted();
-
-    if (m_pushInFlight) {
-        m_syncWaitingForPush = true;
+    if (m_outboxPusher->isInFlight()) {
+        setState(SyncState::WaitingForPush);
+        emit syncStarted();
         return;
     }
 
     if (!DatabaseManager::instance().getPendingActions().isEmpty()) {
-        startPush(/*isSyncPhase=*/true, syncGen);
+        setState(SyncState::PushingOutbox);
+        emit syncStarted();
+        m_outboxPusher->startPush(/*isSyncPhase=*/true, syncGen);
     } else {
+        setState(SyncState::PullingMetadata);
+        emit syncStarted();
         startPullPhase(syncGen);
     }
 }
 
-void SyncEngine::startPush(bool isSyncPhase, quint64 syncGen)
+void SyncEngine::handlePushCompleted(bool isSyncPhase, quint64 syncGen, bool hadChanges)
 {
-    const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
-    if (apiUrl.isEmpty() || apiKey.isEmpty()) {
-        if (isSyncPhase && syncGen == m_syncGen) {
-            startPullPhase(syncGen);
-        }
-        return;
-    }
-
-    if (!isSyncPhase) {
-        const QString savedAccountUrl = DatabaseManager::instance().getSyncState(QStringLiteral("account_url"));
-        const QString currentNormalizedUrl = normalizeApiUrl(apiUrl);
-        if (!savedAccountUrl.isEmpty() && savedAccountUrl != currentNormalizedUrl) {
-            qCWarning(KIRIFLUX_SYNC) << "Skipping standalone push because account URL changed.";
-            return;
-        }
-    }
-
-    const QList<PendingAction> actions = DatabaseManager::instance().getPendingActions();
-    if (actions.isEmpty()) {
-        if (isSyncPhase && syncGen == m_syncGen) {
-            startPullPhase(syncGen);
-        }
-        return;
-    }
-
-    m_pushDebounceTimer->stop();
-    m_pushInFlight = true;
-    m_pushOwnedBySync = isSyncPhase;
-    m_pushDirtyWhileInFlight = false;
-    const quint64 pushGen = ++m_pushGen;
-
-    m_statusBatches.clear();
-    m_starredQueue.clear();
-    m_pushSnapshotRevisions.clear();
-
-    QList<PendingAction> readActions;
-    QList<PendingAction> unreadActions;
-
-    for (const auto& action : actions) {
-        m_pushSnapshotRevisions.insert(qMakePair(action.entryId, action.field), action.revision);
-        if (action.field == QLatin1String("status")) {
-            if (action.desiredValue == QLatin1String("read")) {
-                readActions.append(action);
-            } else if (action.desiredValue == QLatin1String("unread")) {
-                unreadActions.append(action);
-            }
-        } else if (action.field == QLatin1String("starred")) {
-            m_starredQueue.append(action);
-        }
-    }
-
-    auto chunkAndEnqueue = [this](const QString& status, const QList<PendingAction>& list) {
-        for (int i = 0; i < list.size(); i += m_pushChunkSize) {
-            const int count = qMin(m_pushChunkSize, static_cast<int>(list.size()) - i);
-            StatusBatch batch;
-            batch.status = status;
-            batch.actions = list.mid(i, count);
-            m_statusBatches.append(batch);
-        }
-    };
-
-    chunkAndEnqueue(QStringLiteral("read"), readActions);
-    chunkAndEnqueue(QStringLiteral("unread"), unreadActions);
-
-    processNextStatusChunk(pushGen, isSyncPhase, syncGen);
-}
-
-void SyncEngine::processNextStatusChunk(quint64 pushGen, bool isSyncPhase, quint64 syncGen)
-{
-    if (pushGen != m_pushGen || (isSyncPhase && syncGen != m_syncGen)) {
-        return;
-    }
-
-    if (m_statusBatches.isEmpty()) {
-        processNextStarredAction(pushGen, isSyncPhase, syncGen);
-        return;
-    }
-
-    const StatusBatch batch = m_statusBatches.takeFirst();
-    QList<qint64> entryIds;
-    entryIds.reserve(batch.actions.size());
-    for (const auto& action : batch.actions) {
-        entryIds.append(action.entryId);
-    }
-
-    const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
-    const QPointer<QNetworkReply> reply = m_client->updateArticlesStatus(
-        apiUrl, apiKey, entryIds, batch.status, this,
-        [this, pushGen, isSyncPhase, syncGen, batch](const std::optional<ApiError>& err) {
-            if (pushGen != m_pushGen || (isSyncPhase && syncGen != m_syncGen)) {
-                return;
-            }
-
-            if (err) {
-                handlePushError(*err, isSyncPhase, /*treat404AsTerminal=*/false, [this, pushGen, isSyncPhase, syncGen, batch]() {
-                    DatabaseManager::instance().deletePendingActions(batch.actions);
-                    processNextStatusChunk(pushGen, isSyncPhase, syncGen);
-                });
-                return;
-            }
-
-            DatabaseManager::instance().deletePendingActions(batch.actions);
-            for (const auto& action : batch.actions) {
-                emit articleStatusUpdated(action.entryId, action.desiredValue);
-            }
-            processNextStatusChunk(pushGen, isSyncPhase, syncGen);
-        });
-
-    trackReply(m_outboxReplies, reply);
-    if (isSyncPhase) {
-        trackReply(m_syncReplies, reply);
-    }
-}
-
-void SyncEngine::processNextStarredAction(quint64 pushGen, bool isSyncPhase, quint64 syncGen)
-{
-    if (pushGen != m_pushGen || (isSyncPhase && syncGen != m_syncGen)) {
-        return;
-    }
-
-    if (m_starredQueue.isEmpty()) {
-        finishPushPass(isSyncPhase, syncGen);
-        return;
-    }
-
-    const PendingAction action = m_starredQueue.takeFirst();
-    const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
-
-    const QPointer<QNetworkReply> fetchReply = m_client->fetchEntry(
-        apiUrl, apiKey, action.entryId, this,
-        [this, pushGen, isSyncPhase, syncGen, action, apiUrl, apiKey](const Article& entry, const std::optional<ApiError>& err) {
-            if (pushGen != m_pushGen || (isSyncPhase && syncGen != m_syncGen)) {
-                return;
-            }
-
-            if (err) {
-                handlePushError(*err, isSyncPhase, /*treat404AsTerminal=*/true, [this, pushGen, isSyncPhase, syncGen, action]() {
-                    DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
-                    processNextStarredAction(pushGen, isSyncPhase, syncGen);
-                });
-                return;
-            }
-
-            const bool desiredStarred = (action.desiredValue == QLatin1String("1"));
-            if (entry.starred == desiredStarred) {
-                DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
-                processNextStarredAction(pushGen, isSyncPhase, syncGen);
-                return;
-            }
-
-            const QPointer<QNetworkReply> toggleReply = m_client->toggleArticleBookmark(
-                apiUrl, apiKey, action.entryId, this,
-                [this, pushGen, isSyncPhase, syncGen, action](const std::optional<ApiError>& toggleErr) {
-                    if (pushGen != m_pushGen || (isSyncPhase && syncGen != m_syncGen)) {
-                        return;
-                    }
-
-                    if (toggleErr) {
-                        handlePushError(*toggleErr, isSyncPhase, /*treat404AsTerminal=*/false, [this, pushGen, isSyncPhase, syncGen, action]() {
-                            DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
-                            processNextStarredAction(pushGen, isSyncPhase, syncGen);
-                        });
-                        return;
-                    }
-
-                    DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
-                    if (!isSyncPhase) {
-                        emit articleBookmarkToggled(action.entryId);
-                    }
-                    processNextStarredAction(pushGen, isSyncPhase, syncGen);
-                });
-
-            trackReply(m_outboxReplies, toggleReply);
-            if (isSyncPhase) {
-                trackReply(m_syncReplies, toggleReply);
-            }
-        });
-
-    trackReply(m_outboxReplies, fetchReply);
-    if (isSyncPhase) {
-        trackReply(m_syncReplies, fetchReply);
-    }
-}
-
-bool SyncEngine::hasNewerPendingActions() const
-{
-    if (m_pushDirtyWhileInFlight) {
-        return true;
-    }
-    const QList<PendingAction> currentActions = DatabaseManager::instance().getPendingActions();
-    for (const auto& action : currentActions) {
-        const auto key = qMakePair(action.entryId, action.field);
-        if (!m_pushSnapshotRevisions.contains(key) || action.revision > m_pushSnapshotRevisions.value(key)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void SyncEngine::finishPushPass(bool isSyncPhase, quint64 syncGen)
-{
-    const bool newerArrived = hasNewerPendingActions();
-    m_pushInFlight = false;
-    m_pushOwnedBySync = false;
-    m_pushDirtyWhileInFlight = false;
+    Q_UNUSED(hadChanges);
 
     if (isSyncPhase) {
-        if (syncGen != m_syncGen) {
-            return;
-        }
-        if (newerArrived && !DatabaseManager::instance().getPendingActions().isEmpty()) {
-            startPush(/*isSyncPhase=*/true, syncGen);
+        if (syncGen != m_syncGen || m_state != SyncState::PushingOutbox) {
             return;
         }
         startPullPhase(syncGen);
         return;
     }
 
-    if (m_syncWaitingForPush) {
-        m_syncWaitingForPush = false;
-        if (m_isSyncing) {
-            if (newerArrived && !DatabaseManager::instance().getPendingActions().isEmpty()) {
-                startPush(/*isSyncPhase=*/true, m_syncGen);
-            } else {
-                startPullPhase(m_syncGen);
-            }
+    if (m_state == SyncState::WaitingForPush) {
+        if (!DatabaseManager::instance().getPendingActions().isEmpty()) {
+            setState(SyncState::PushingOutbox);
+            m_outboxPusher->startPush(/*isSyncPhase=*/true, m_syncGen);
+        } else {
+            startPullPhase(m_syncGen);
+        }
+    }
+}
+
+void SyncEngine::handlePushError(const ApiError& error, bool isSyncPhase, quint64 syncGen)
+{
+    if (isSyncPhase) {
+        if (syncGen == m_syncGen) {
+            finishSyncError(error);
         }
         return;
     }
 
-    if (newerArrived) {
-        m_pushDebounceTimer->start(m_pushDebounceMs);
-    }
-}
-
-void SyncEngine::handlePushError(const ApiError& err, bool isSyncPhase, bool treat404AsTerminal, const std::function<void()>& onTerminal)
-{
-    if ((treat404AsTerminal && err.httpStatus == 404) || err.isTerminal) {
-        onTerminal();
-        return;
-    }
-
-    m_pushInFlight = false;
-    m_pushOwnedBySync = false;
-    if (isSyncPhase) {
-        finishSyncError(err);
-    } else if (err.isAuthError) {
-        emitError(err.message);
+    if (m_state == SyncState::WaitingForPush) {
+        finishSyncError(error);
+    } else if (error.isAuthError) {
+        emitError(error.message);
     }
 }
 
@@ -694,6 +457,7 @@ void SyncEngine::startPullPhase(quint64 syncGen)
         return;
     }
 
+    setState(SyncState::PullingMetadata);
     const QString apiUrl = Settings::self()->apiUrl();
     const QString apiKey = Settings::self()->apiKey();
 
@@ -717,6 +481,7 @@ void SyncEngine::startBootstrap(quint64 syncGen)
     if (syncGen != m_syncGen) {
         return;
     }
+    setState(SyncState::Bootstrapping);
     m_bootstrapUnreadIds.clear();
     m_bootstrapStarredIds.clear();
     fetchBootstrapUnreadPage(syncGen, 0);
@@ -837,6 +602,7 @@ void SyncEngine::startDelta(quint64 syncGen, qint64 cursor)
     if (syncGen != m_syncGen) {
         return;
     }
+    setState(SyncState::PullingDelta);
     m_deltaLastId = 0;
     fetchDeltaPage(syncGen, cursor, 0, /*isPageOne=*/true);
 }
@@ -939,6 +705,7 @@ void SyncEngine::startPhase3Verify(quint64 syncGen)
         return;
     }
 
+    setState(SyncState::VerifyingCounters);
     const QString apiUrl = Settings::self()->apiUrl();
     const QString apiKey = Settings::self()->apiKey();
     const QPointer<QNetworkReply> reply = m_client->fetchFeedCounters(
@@ -1082,13 +849,12 @@ void SyncEngine::completeSyncSuccess()
         QStringLiteral("last_sync_time"),
         QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
-    m_isSyncing = false;
     m_isManualSync = false;
     m_isStartupSync = false;
     m_hasChanges = false;
     m_syncReplies.clear();
 
-    emit syncStatusChanged();
+    setState(SyncState::Idle);
     emit syncFinished(true);
     if (wasManual || hadChanges) {
         emit articlesUpdated(wasManual);
@@ -1108,13 +874,13 @@ void SyncEngine::finishSyncError(const ApiError& error)
 {
     const bool suppressToast = (m_isStartupSync && error.isNetworkError);
 
+    m_outboxPusher->cancelSyncOwnedPush();
     abortReplies(m_syncReplies);
-    m_isSyncing = false;
     m_isManualSync = false;
     m_isStartupSync = false;
     m_hasChanges = false;
 
-    emit syncStatusChanged();
+    setState(SyncState::Idle);
     emit syncFinished(false);
 
     if (!suppressToast) {
