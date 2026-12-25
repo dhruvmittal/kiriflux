@@ -2,7 +2,10 @@
 #include "KirifluxImageProvider.h"
 #include "core/DatabaseManager.h"
 #include "core/NetworkManager.h"
+#include <QBuffer>
+#include <QCache>
 #include <QCoreApplication>
+#include <QImageReader>
 #include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
@@ -11,6 +14,73 @@
 #include <QPointer>
 #include <QThreadPool>
 #include <QUrl>
+
+namespace {
+
+QMutex& feedIconCacheMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+QCache<QString, QImage>& feedIconCache()
+{
+    static QCache<QString, QImage> cache(256);
+    return cache;
+}
+
+QImage decodeAndScaleImage(const QByteArray& payload, int maxWidth, const QSize& requestedSize)
+{
+    QBuffer buf;
+    buf.setData(payload);
+    if (!buf.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+
+    QImageReader reader(&buf);
+    reader.setAutoTransform(true);
+
+    QSize origSize = reader.size();
+    if (origSize.isValid() && (reader.transformation() & QImageIOHandler::TransformationRotate90)) {
+        origSize.transpose();
+    }
+
+    QSize targetSize = origSize;
+    if (origSize.isValid() && !origSize.isEmpty()) {
+        if (maxWidth > 0 && targetSize.width() > maxWidth) {
+            const int h = qMax(1, qRound(static_cast<double>(targetSize.height()) * maxWidth / targetSize.width()));
+            targetSize = QSize(maxWidth, h);
+        }
+        if (requestedSize.isValid() && !requestedSize.isEmpty()) {
+            targetSize.scale(requestedSize, Qt::KeepAspectRatio);
+        }
+        if (targetSize.isValid() && !targetSize.isEmpty() && targetSize != origSize) {
+            reader.setScaledSize(targetSize);
+        }
+    }
+
+    QImage img = reader.read();
+    if (img.isNull()) {
+        return {};
+    }
+
+    if (origSize.isValid() && targetSize.isValid() && !targetSize.isEmpty() && targetSize != origSize) {
+        if (img.size() != targetSize) {
+            img = img.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+    } else if (!origSize.isValid()) {
+        if (maxWidth > 0 && img.width() > maxWidth) {
+            img = img.scaledToWidth(maxWidth, Qt::SmoothTransformation);
+        }
+        if (requestedSize.isValid() && !requestedSize.isEmpty()) {
+            img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+    }
+
+    return img;
+}
+
+} // namespace
 
 struct KirifluxImageResponse::State
 {
@@ -131,8 +201,10 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
 
     if (id.startsWith(QLatin1String("feed-icon/"))) {
         QString rest = id.mid(10);
+        QString version;
         const int qIdx = rest.indexOf(QLatin1Char('?'));
         if (qIdx != -1) {
+            version = rest.mid(qIdx + 1);
             rest = rest.left(qIdx);
         }
 
@@ -143,24 +215,60 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
             return;
         }
 
+        const QString cacheKey = QStringLiteral("%1:%2").arg(feedId).arg(version);
+        {
+            QMutexLocker lock(&feedIconCacheMutex());
+            if (const QImage *cached = feedIconCache().object(cacheKey)) {
+                QImage img = *cached;
+                lock.unlock();
+                if (requestedSize.isValid() && !requestedSize.isEmpty() && img.size() != requestedSize) {
+                    img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                }
+                completeState(state, std::move(img), QString());
+                return;
+            }
+        }
+
         const QString data = DatabaseManager::instance().getFeedIconData(feedId);
         if (data.isEmpty()) {
             completeState(state, {}, QStringLiteral("No icon cached for feed"));
             return;
         }
 
-        const int comma = data.indexOf(QLatin1Char(','));
-        const QByteArray encoded = (comma != -1) ? data.mid(comma + 1).toLatin1() : data.toLatin1();
-        QImage img = QImage::fromData(QByteArray::fromBase64(encoded));
-        if (img.isNull()) {
-            completeState(state, {}, QStringLiteral("Failed to decode feed icon"));
-            return;
-        }
+        QThreadPool::globalInstance()->start([state, data, cacheKey, requestedSize]() {
+            if (QCoreApplication::closingDown()) {
+                return;
+            }
+            {
+                QMutexLocker lock(&state->mutex);
+                if (state->cancelled || state->completed) {
+                    return;
+                }
+            }
 
-        if (requestedSize.isValid() && !requestedSize.isEmpty()) {
-            img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        }
-        completeState(state, std::move(img), QString());
+            const int comma = data.indexOf(QLatin1Char(','));
+            const QByteArray encoded = (comma != -1) ? data.mid(comma + 1).toLatin1() : data.toLatin1();
+            QImage img = QImage::fromData(QByteArray::fromBase64(encoded));
+            if (img.isNull()) {
+                if (!QCoreApplication::closingDown()) {
+                    completeState(state, {}, QStringLiteral("Failed to decode feed icon"));
+                }
+                return;
+            }
+
+            {
+                QMutexLocker lock(&feedIconCacheMutex());
+                feedIconCache().insert(cacheKey, new QImage(img));
+            }
+
+            if (requestedSize.isValid() && !requestedSize.isEmpty() && img.size() != requestedSize) {
+                img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            }
+            if (QCoreApplication::closingDown()) {
+                return;
+            }
+            completeState(state, std::move(img), QString());
+        });
         return;
     }
 
@@ -232,32 +340,12 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
                     }
                 }
 
-                QImage img = QImage::fromData(payload);
+                QImage img = decodeAndScaleImage(payload, maxWidth, requestedSize);
                 if (img.isNull()) {
                     if (!QCoreApplication::closingDown()) {
                         completeState(state, {}, QStringLiteral("Invalid image data"));
                     }
                     return;
-                }
-
-                if (maxWidth > 0 && img.width() > maxWidth) {
-                    {
-                        QMutexLocker lock(&state->mutex);
-                        if (state->cancelled || state->completed) {
-                            return;
-                        }
-                    }
-                    img = img.scaledToWidth(maxWidth, Qt::SmoothTransformation);
-                }
-
-                if (requestedSize.isValid() && !requestedSize.isEmpty()) {
-                    {
-                        QMutexLocker lock(&state->mutex);
-                        if (state->cancelled || state->completed) {
-                            return;
-                        }
-                    }
-                    img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
                 }
 
                 if (QCoreApplication::closingDown()) {

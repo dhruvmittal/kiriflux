@@ -137,6 +137,14 @@ private slots:
                     sendResponse("200 OK", "image/png", m_largePngBytes);
                 } else if (target.startsWith(QLatin1String("/wide/"))) {
                     sendResponse("200 OK", "image/png", m_widePngBytes);
+                } else if (target.startsWith(QLatin1String("/wide.jpg"))) {
+                    QImage jpg(400, 200, QImage::Format_RGB32);
+                    jpg.fill(Qt::darkCyan);
+                    QByteArray jpgBytes;
+                    QBuffer buf(&jpgBytes);
+                    buf.open(QIODevice::WriteOnly);
+                    jpg.save(&buf, "JPEG");
+                    sendResponse("200 OK", "image/jpeg", jpgBytes);
                 } else if (target.startsWith(QLatin1String("/encoded/"))) {
                     lastEncodedTarget = target;
                     sendResponse("200 OK", "image/png", m_pngBytes);
@@ -688,6 +696,28 @@ private slots:
         QVERIFY(wideRes.hasFactory);
         QVERIFY(wideRes.errorString.isEmpty());
         QCOMPARE(wideRes.imageSize, QSize(200, 100));
+
+        // Decode-time JPEG scaling (when JPEG encoder/decoder is available)
+        if (QImageReader::supportedImageFormats().contains("jpeg")) {
+            const QString jpgUrl = m_server->urlString(QStringLiteral("/wide.jpg"));
+            const QString jpgId = QStringLiteral("img/maxw=200/") + QString::fromUtf8(QUrl::toPercentEncoding(jpgUrl));
+            const ResponseResult jpgRes = runSingleOnThread(QThread::currentThread(), jpgId);
+            QVERIFY(jpgRes.finished);
+            QVERIFY(jpgRes.hasFactory);
+            QCOMPARE(jpgRes.imageSize, QSize(200, 100));
+        }
+
+        // Feed-icon cache hit preserves image even if DB is cleared; bumping ?v= misses cache
+        DatabaseManager::instance().saveFeedIcon(101, QString());
+        const ResponseResult cachedRes = runSingleOnThread(QThread::currentThread(), QStringLiteral("feed-icon/101?v=7"), QSize(16, 16));
+        QVERIFY(cachedRes.finished);
+        QVERIFY(cachedRes.hasFactory);
+        QCOMPARE(cachedRes.imageSize, QSize(16, 16));
+
+        const ResponseResult missedRes = runSingleOnThread(QThread::currentThread(), QStringLiteral("feed-icon/101?v=8"), QSize(16, 16));
+        QVERIFY(missedRes.finished);
+        QVERIFY(!missedRes.hasFactory);
+        QVERIFY(!missedRes.errorString.isEmpty());
     }
 
     void testInvalidRoutesAndSchemes()
