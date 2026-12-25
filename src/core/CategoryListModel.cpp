@@ -21,17 +21,12 @@ CategoryListModel::CategoryListModel(SyncEngine *syncEngine, QObject *parent)
 
 void CategoryListModel::updateUnreadCounts()
 {
-    const auto newCategories = DatabaseManager::instance().getAllCategories();
-    QHash<qint64, int> unreadById;
-    unreadById.reserve(newCategories.size());
-    for (const auto& newCategory : newCategories) {
-        unreadById.insert(newCategory.id, newCategory.unreadCount);
-    }
+    const QHash<qint64, int> unreadById = DatabaseManager::instance().getUnreadCountsByCategory();
 
     for (int i = 0; i < m_categories.size(); ++i) {
-        auto it = unreadById.constFind(m_categories[i].id);
-        if (it != unreadById.constEnd() && m_categories[i].unreadCount != it.value()) {
-            m_categories[i].unreadCount = it.value();
+        const int count = unreadById.value(m_categories[i].id, 0);
+        if (m_categories[i].unreadCount != count) {
+            m_categories[i].unreadCount = count;
             const QModelIndex qidx = index(i, 0);
             emit dataChanged(qidx, qidx, {UnreadCountRole});
         }
@@ -72,8 +67,33 @@ QHash<int, QByteArray> CategoryListModel::roleNames() const
 
 void CategoryListModel::refresh()
 {
+    const auto newCategories = DatabaseManager::instance().getAllCategories();
+    bool sameOrder = (newCategories.size() == m_categories.size());
+    if (sameOrder) {
+        for (int i = 0; i < m_categories.size(); ++i) {
+            if (m_categories[i].id != newCategories[i].id) {
+                sameOrder = false;
+                break;
+            }
+        }
+    }
+
+    if (sameOrder) {
+        for (int i = 0; i < m_categories.size(); ++i) {
+            QList<int> changedRoles;
+            if (m_categories[i].title != newCategories[i].title) changedRoles.append(TitleRole);
+            if (m_categories[i].unreadCount != newCategories[i].unreadCount) changedRoles.append(UnreadCountRole);
+            if (!changedRoles.isEmpty()) {
+                m_categories[i] = newCategories[i];
+                const QModelIndex qidx = index(i, 0);
+                emit dataChanged(qidx, qidx, changedRoles);
+            }
+        }
+        return;
+    }
+
     beginResetModel();
-    m_categories = DatabaseManager::instance().getAllCategories();
+    m_categories = newCategories;
     endResetModel();
 }
 

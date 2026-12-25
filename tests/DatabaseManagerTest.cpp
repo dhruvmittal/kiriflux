@@ -32,6 +32,7 @@ private slots:
     void testReconciliationAndUnreadCounts();
     void testFts5SearchAndSync();
     void testUnreadArticleIdsOlderThan();
+    void testUnreadCountsByCategoryAndOptimize();
 
 private:
     QTemporaryDir m_tempDir;
@@ -795,6 +796,54 @@ void DatabaseManagerTest::testUnreadArticleIdsOlderThan()
     auto old30 = DatabaseManager::instance().getUnreadArticleIds(101, -1, false, now.addDays(-30));
     QSet<qint64> set30(old30.begin(), old30.end());
     QCOMPARE(set30, (QSet<qint64>{4}));
+}
+
+void DatabaseManagerTest::testUnreadCountsByCategoryAndOptimize()
+{
+    DatabaseManager::instance().clearAllData();
+
+    DatabaseManager::instance().saveCategories({
+        {1, QStringLiteral("Tech"), 0},
+        {2, QStringLiteral("Science"), 0}
+    });
+    DatabaseManager::instance().saveFeeds({
+        {101, QStringLiteral("F1"), {}, {}, 1, 0, 0, false},
+        {102, QStringLiteral("F2"), {}, {}, 1, 0, 0, false},
+        {201, QStringLiteral("F3"), {}, {}, 2, 0, 0, false},
+        {301, QStringLiteral("NoCat"), {}, {}, 0, 0, 0, false}
+    });
+
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    Article a1; a1.id = 1; a1.feedId = 101; a1.title = QStringLiteral("T1"); a1.status = ArticleStatus::Unread; a1.publishedAt = now;
+    Article a2; a2.id = 2; a2.feedId = 102; a2.title = QStringLiteral("T2"); a2.status = ArticleStatus::Unread; a2.publishedAt = now;
+    Article a3; a3.id = 3; a3.feedId = 102; a3.title = QStringLiteral("T3"); a3.status = ArticleStatus::Read; a3.publishedAt = now;
+    Article a4; a4.id = 4; a4.feedId = 201; a4.title = QStringLiteral("S1"); a4.status = ArticleStatus::Unread; a4.publishedAt = now;
+    Article a5; a5.id = 5; a5.feedId = 301; a5.title = QStringLiteral("N1"); a5.status = ArticleStatus::Unread; a5.publishedAt = now;
+    DatabaseManager::instance().saveArticles({a1, a2, a3, a4, a5});
+
+    const QHash<qint64, int> catCounts = DatabaseManager::instance().getUnreadCountsByCategory();
+    QCOMPARE(catCounts.value(1), 2);
+    QCOMPARE(catCounts.value(2), 1);
+    QVERIFY(!catCounts.contains(0));
+
+    // Re-saving identical feeds with pruneMissing=true skips orphan cleanup and preserves FTS entries
+    DatabaseManager::instance().saveFeeds({
+        {101, QStringLiteral("F1"), {}, {}, 1, 0, 0, false},
+        {102, QStringLiteral("F2"), {}, {}, 1, 0, 0, false},
+        {201, QStringLiteral("F3"), {}, {}, 2, 0, 0, false},
+        {301, QStringLiteral("NoCat"), {}, {}, 0, 0, 0, false}
+    }, /*pruneMissing=*/true);
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("T1")), 1);
+
+    // Verify auto_vacuum = INCREMENTAL on disk DB and optimizeDatabase() runs both paths cleanly
+    DatabaseManager::instance().optimizeDatabase();
+    QSqlQuery avQuery(QSqlDatabase::database(QStringLiteral("kiriflux_main")));
+    QVERIFY(avQuery.exec(QStringLiteral("PRAGMA auto_vacuum")));
+    QVERIFY(avQuery.next());
+    QCOMPARE(avQuery.value(0).toInt(), 2);
+
+    DatabaseManager::instance().optimizeDatabase();
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All), 5);
 }
 
 QTEST_GUILESS_MAIN(DatabaseManagerTest)

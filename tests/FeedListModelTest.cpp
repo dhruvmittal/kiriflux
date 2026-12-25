@@ -15,6 +15,7 @@ private slots:
     void testIconRoleAndUpdate();
     void testSyncEngineInjection();
     void testDebouncedUnreadCountsUpdate();
+    void testInPlaceRefresh();
 };
 
 void FeedListModelTest::initTestCase()
@@ -111,6 +112,23 @@ void FeedListModelTest::testDebouncedUnreadCountsUpdate()
     QCOMPARE(roles, QList<int>{FeedListModel::UnreadCountRole});
     QCOMPARE(model.data(model.index(0, 0), FeedListModel::UnreadCountRole).toInt(), 1);
     QCOMPARE(model.data(model.index(1, 0), FeedListModel::UnreadCountRole).toInt(), 1);
+}
+
+void FeedListModelTest::testInPlaceRefresh()
+{
+    FeedListModel model;
+    QCOMPARE(model.rowCount(), 1);
+
+    QSignalSpy resetSpy(&model, &FeedListModel::modelReset);
+    QSignalSpy dataSpy(&model, &FeedListModel::dataChanged);
+
+    Feed f1Updated{1, "F1 Renamed", "u1", "f1", 10, 0, 77, false};
+    DatabaseManager::instance().saveFeeds({f1Updated});
+    model.refresh();
+
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(dataSpy.count(), 1);
+    QCOMPARE(model.data(model.index(0, 0), FeedListModel::TitleRole).toString(), QString("F1 Renamed"));
 }
 
 QTEST_GUILESS_MAIN(FeedListModelTest)

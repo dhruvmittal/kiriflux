@@ -15,6 +15,7 @@ private slots:
     void testLargeIdNavigation();
     void testSyncEngineInjection();
     void testDebouncedUnreadCountsUpdate();
+    void testInPlaceRefresh();
 };
 
 void CategoryListModelTest::initTestCase()
@@ -99,6 +100,23 @@ void CategoryListModelTest::testDebouncedUnreadCountsUpdate()
     QCOMPARE(roles, QList<int>{CategoryListModel::UnreadCountRole});
     QCOMPARE(model.data(model.index(0, 0), CategoryListModel::UnreadCountRole).toInt(), 1);
     QCOMPARE(model.data(model.index(1, 0), CategoryListModel::UnreadCountRole).toInt(), 1);
+}
+
+void CategoryListModelTest::testInPlaceRefresh()
+{
+    CategoryListModel model;
+    QCOMPARE(model.rowCount(), 2);
+
+    QSignalSpy resetSpy(&model, &CategoryListModel::modelReset);
+    QSignalSpy dataSpy(&model, &CategoryListModel::dataChanged);
+
+    Category c1Updated{1, "A-Renamed", 0};
+    DatabaseManager::instance().saveCategories({c1Updated});
+    model.refresh();
+
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(dataSpy.count(), 1);
+    QCOMPARE(model.data(model.index(0, 0), CategoryListModel::TitleRole).toString(), QString("A-Renamed"));
 }
 
 QTEST_GUILESS_MAIN(CategoryListModelTest)

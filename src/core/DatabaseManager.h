@@ -90,6 +90,7 @@ public:
     int countArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, const QString& searchQuery = {}) const;
     QList<qint64> getUnreadArticleIds(qint64 feedId = -1, qint64 categoryId = -1, bool filterStarred = false, const QDateTime& olderThanUtc = {}, const QString& searchQuery = {}) const;
     QHash<qint64, int> getUnreadCountsByFeed() const;
+    QHash<qint64, int> getUnreadCountsByCategory() const;
     bool reconcileUnreadIds(const QSet<qint64>& serverUnreadIds, qint64 feedId = -1);
     bool reconcileStarredIds(const QSet<qint64>& serverStarredIds);
     Q_INVOKABLE void clearAllData();

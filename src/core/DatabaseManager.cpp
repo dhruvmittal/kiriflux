@@ -88,13 +88,19 @@ static bool deleteIdsInBatches(QSqlDatabase& db, const QString& tableName, const
     return true;
 }
 
-static bool pruneMissingIds(QSqlDatabase& db, const QString& tableName, const QSet<qint64>& incomingIds)
+static bool pruneMissingIds(QSqlDatabase& db, const QString& tableName, const QSet<qint64>& incomingIds, bool* anyPruned = nullptr)
 {
+    if (anyPruned) {
+        *anyPruned = false;
+    }
     if (incomingIds.isEmpty()) {
         QSqlQuery delAll(db);
         if (!delAll.exec(QStringLiteral("DELETE FROM %1").arg(tableName))) {
             qCWarning(KIRIFLUX_DB) << "Failed to prune all rows from" << tableName << ":" << delAll.lastError().text();
             return false;
+        }
+        if (anyPruned && delAll.numRowsAffected() > 0) {
+            *anyPruned = true;
         }
         return true;
     }
@@ -111,7 +117,13 @@ static bool pruneMissingIds(QSqlDatabase& db, const QString& tableName, const QS
             missingIds.append(existingId);
         }
     }
-    return deleteIdsInBatches(db, tableName, QStringLiteral("id"), missingIds);
+    if (!deleteIdsInBatches(db, tableName, QStringLiteral("id"), missingIds)) {
+        return false;
+    }
+    if (anyPruned && !missingIds.isEmpty()) {
+        *anyPruned = true;
+    }
+    return true;
 }
 
 static bool upsertArticleFts(QSqlQuery& ftsUpsertQuery, const Article& article)
@@ -263,6 +275,11 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
     qCDebug(KIRIFLUX_DB) << "Database opened successfully at:" << dbPath;
 
     QSqlQuery query(db);
+    if (m_dbPath != QStringLiteral(":memory:")) {
+        // Must execute before any tables are created on a brand-new database.
+        query.exec(QStringLiteral("PRAGMA auto_vacuum = INCREMENTAL"));
+    }
+
     // Create feeds table
     if (!query.exec(QStringLiteral(
             "CREATE TABLE IF NOT EXISTS feeds ("
@@ -444,6 +461,17 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
         qCWarning(KIRIFLUX_DB) << "Failed to create starred index:" << query.lastError().text();
     }
 
+    // Covering/composite indexes for sidebar and list queries
+    if (!query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_feeds_category_id ON feeds(category_id)"))) {
+        qCWarning(KIRIFLUX_DB) << "Failed to create feeds category_id index:" << query.lastError().text();
+    }
+    if (!query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_articles_status_pub_id ON articles(status, published_at DESC, id DESC)"))) {
+        qCWarning(KIRIFLUX_DB) << "Failed to create articles status_pub_id index:" << query.lastError().text();
+    }
+    if (!query.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_articles_feed_status_pub_id ON articles(feed_id, status, published_at DESC, id DESC)"))) {
+        qCWarning(KIRIFLUX_DB) << "Failed to create articles feed_status_pub_id index:" << query.lastError().text();
+    }
+
     // Seed with welcome article if empty
     if (!query.exec(QStringLiteral("SELECT count(*) FROM articles"))) {
         qCWarning(KIRIFLUX_DB) << "Failed to check article count:" << query.lastError().text();
@@ -505,9 +533,10 @@ void DatabaseManager::saveFeeds(const QList<Feed>& feeds, bool pruneMissing)
         for (const auto& feed : feeds) {
             incomingIds.insert(feed.id);
         }
-        allOk = pruneMissingIds(db, QStringLiteral("feeds"), incomingIds);
+        bool feedsPruned = false;
+        allOk = pruneMissingIds(db, QStringLiteral("feeds"), incomingIds, &feedsPruned);
 
-        if (allOk) {
+        if (allOk && feedsPruned) {
             QSqlQuery orphanPending(db);
             if (!orphanPending.exec(QStringLiteral(
                     "DELETE FROM pending_actions "
@@ -516,7 +545,7 @@ void DatabaseManager::saveFeeds(const QList<Feed>& feeds, bool pruneMissing)
                 allOk = false;
             }
         }
-        if (allOk) {
+        if (allOk && feedsPruned) {
             QSqlQuery orphanArticles(db);
             if (!orphanArticles.exec(QStringLiteral(
                     "DELETE FROM articles WHERE feed_id > 0 AND feed_id NOT IN (SELECT id FROM feeds)"))) {
@@ -524,7 +553,7 @@ void DatabaseManager::saveFeeds(const QList<Feed>& feeds, bool pruneMissing)
                 allOk = false;
             }
         }
-        if (allOk) {
+        if (allOk && feedsPruned) {
             QSqlQuery orphanFts(db);
             if (!orphanFts.exec(QStringLiteral(
                     "DELETE FROM articles_fts WHERE rowid NOT IN (SELECT id FROM articles)"))) {
@@ -549,10 +578,14 @@ QList<Feed> DatabaseManager::getAllFeeds() const
         "SELECT f.id AS id, f.title AS title, f.site_url AS site_url, f.feed_url AS feed_url, f.category_id AS category_id, "
         "COALESCE(f.icon_id, 0) AS icon_id, "
         "(f.icon_data IS NOT NULL AND f.icon_data != '') AS has_icon, "
-        "COUNT(CASE WHEN a.status = 0 THEN 1 END) as unread_count "
+        "COALESCE(u.unread_count, 0) AS unread_count "
         "FROM feeds f "
-        "LEFT JOIN articles a ON f.id = a.feed_id "
-        "GROUP BY f.id "
+        "LEFT JOIN ("
+        "    SELECT feed_id, COUNT(*) AS unread_count "
+        "    FROM articles "
+        "    WHERE status = 0 "
+        "    GROUP BY feed_id"
+        ") u ON f.id = u.feed_id "
         "ORDER BY f.title COLLATE NOCASE"));
     
     if (query.exec()) {
@@ -679,10 +712,15 @@ QList<Category> DatabaseManager::getAllCategories() const
     QSqlQuery query(getDb());
     query.prepare(QStringLiteral(
         "SELECT c.id AS id, c.title AS title, "
-        "COUNT(CASE WHEN a.status = 0 THEN 1 END) as unread_count "
+        "COALESCE(SUM(u.unread_count), 0) AS unread_count "
         "FROM categories c "
         "LEFT JOIN feeds f ON c.id = f.category_id "
-        "LEFT JOIN articles a ON f.id = a.feed_id "
+        "LEFT JOIN ("
+        "    SELECT feed_id, COUNT(*) AS unread_count "
+        "    FROM articles "
+        "    WHERE status = 0 "
+        "    GROUP BY feed_id"
+        ") u ON f.id = u.feed_id "
         "GROUP BY c.id "
         "ORDER BY c.title COLLATE NOCASE"));
     
@@ -1042,6 +1080,23 @@ QHash<qint64, int> DatabaseManager::getUnreadCountsByFeed() const
     return counts;
 }
 
+QHash<qint64, int> DatabaseManager::getUnreadCountsByCategory() const
+{
+    QHash<qint64, int> counts;
+    QSqlQuery query(getDb());
+    if (query.exec(QStringLiteral(
+            "SELECT f.category_id, COUNT(*) "
+            "FROM articles a "
+            "INNER JOIN feeds f ON a.feed_id = f.id "
+            "WHERE a.status = 0 AND f.category_id > 0 "
+            "GROUP BY f.category_id"))) {
+        while (query.next()) {
+            counts.insert(query.value(0).toLongLong(), query.value(1).toInt());
+        }
+    }
+    return counts;
+}
+
 bool DatabaseManager::reconcileUnreadIds(const QSet<qint64>& serverUnreadIds, qint64 feedId)
 {
     QSqlDatabase db = getDb();
@@ -1362,7 +1417,30 @@ void DatabaseManager::optimizeDatabase()
 {
     // Used by UI to manually trigger an optimization
     purgeOldReadArticles(Settings::self()->pruneAfterDays());
-    vacuum();
+    QSqlDatabase db = getDb();
+    if (m_dbPath != QStringLiteral(":memory:")) {
+        QSqlQuery avQuery(db);
+        int autoVacuumMode = 0;
+        if (avQuery.exec(QStringLiteral("PRAGMA auto_vacuum")) && avQuery.next()) {
+            autoVacuumMode = avQuery.value(0).toInt();
+        }
+        if (autoVacuumMode != 2) {
+            if (!avQuery.exec(QStringLiteral("PRAGMA auto_vacuum = INCREMENTAL"))) {
+                qCWarning(KIRIFLUX_DB) << "Failed to set auto_vacuum=INCREMENTAL:" << avQuery.lastError().text();
+            }
+            vacuum();
+        } else {
+            if (!avQuery.exec(QStringLiteral("PRAGMA incremental_vacuum(200)"))) {
+                qCWarning(KIRIFLUX_DB) << "Failed to run incremental_vacuum:" << avQuery.lastError().text();
+            }
+        }
+        QSqlQuery optQuery(db);
+        if (!optQuery.exec(QStringLiteral("PRAGMA optimize"))) {
+            qCWarning(KIRIFLUX_DB) << "Failed to run PRAGMA optimize:" << optQuery.lastError().text();
+        }
+    } else {
+        vacuum();
+    }
     Settings::self()->setLastVacuumDate(QDateTime::currentDateTime());
     Settings::self()->save();
 }

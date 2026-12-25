@@ -22,24 +22,49 @@ FeedListModel::FeedListModel(SyncEngine *syncEngine, QObject *parent)
 
 void FeedListModel::refresh()
 {
+    const auto newFeeds = DatabaseManager::instance().getAllFeeds();
+    bool sameOrder = (newFeeds.size() == m_feeds.size());
+    if (sameOrder) {
+        for (int i = 0; i < m_feeds.size(); ++i) {
+            if (m_feeds[i].id != newFeeds[i].id) {
+                sameOrder = false;
+                break;
+            }
+        }
+    }
+
+    if (sameOrder) {
+        for (int i = 0; i < m_feeds.size(); ++i) {
+            QList<int> changedRoles;
+            if (m_feeds[i].title != newFeeds[i].title) changedRoles.append(TitleRole);
+            if (m_feeds[i].siteUrl != newFeeds[i].siteUrl) changedRoles.append(SiteUrlRole);
+            if (m_feeds[i].feedUrl != newFeeds[i].feedUrl) changedRoles.append(FeedUrlRole);
+            if (m_feeds[i].categoryId != newFeeds[i].categoryId) changedRoles.append(CategoryIdRole);
+            if (m_feeds[i].unreadCount != newFeeds[i].unreadCount) changedRoles.append(UnreadCountRole);
+            if (m_feeds[i].iconId != newFeeds[i].iconId) changedRoles.append(IconIdRole);
+            if (m_feeds[i].hasIcon != newFeeds[i].hasIcon) changedRoles.append(HasIconRole);
+            if (!changedRoles.isEmpty()) {
+                m_feeds[i] = newFeeds[i];
+                const QModelIndex qidx = index(i, 0);
+                emit dataChanged(qidx, qidx, changedRoles);
+            }
+        }
+        return;
+    }
+
     beginResetModel();
-    m_feeds = DatabaseManager::instance().getAllFeeds();
+    m_feeds = newFeeds;
     endResetModel();
 }
 
 void FeedListModel::updateUnreadCounts()
 {
-    const auto newFeeds = DatabaseManager::instance().getAllFeeds();
-    QHash<qint64, int> unreadById;
-    unreadById.reserve(newFeeds.size());
-    for (const auto& newFeed : newFeeds) {
-        unreadById.insert(newFeed.id, newFeed.unreadCount);
-    }
+    const QHash<qint64, int> unreadById = DatabaseManager::instance().getUnreadCountsByFeed();
 
     for (int i = 0; i < m_feeds.size(); ++i) {
-        auto it = unreadById.constFind(m_feeds[i].id);
-        if (it != unreadById.constEnd() && m_feeds[i].unreadCount != it.value()) {
-            m_feeds[i].unreadCount = it.value();
+        const int count = unreadById.value(m_feeds[i].id, 0);
+        if (m_feeds[i].unreadCount != count) {
+            m_feeds[i].unreadCount = count;
             const QModelIndex qidx = index(i, 0);
             emit dataChanged(qidx, qidx, {UnreadCountRole});
         }
