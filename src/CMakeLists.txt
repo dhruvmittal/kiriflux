@@ -18,7 +18,7 @@ qt_add_qml_module(kiriflux
         ui/ArticleViewPage.qml
         ui/FlowArticleCard.qml
         ui/ImageLightbox.qml
-        ui/ReaderHtml.js
+        ui/ReaderBlockList.qml
         ui/ReaderText.qml
         ui/ShortcutsDialog.qml
         ui/VideoLightbox.qml

@@ -33,8 +33,6 @@ kiriflux_add_test(SettingsManagerTest)
 kiriflux_add_test(NetworkManagerTest)
 kiriflux_add_test(ImagePrefetchTest)
 kiriflux_add_test(HtmlDocumentParserTest)
-kiriflux_add_test(ReaderHtmlTest)
-target_compile_definitions(ReaderHtmlTest PRIVATE KIRIFLUX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 add_executable(ImageProviderTest
     ImageProviderTest.cpp
@@ -54,4 +52,26 @@ add_test(NAME ImageProviderTest COMMAND ImageProviderTest)
 set(_image_provider_env_dir "${CMAKE_CURRENT_BINARY_DIR}/test-env/ImageProviderTest")
 set_tests_properties(ImageProviderTest PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;HOME=${_image_provider_env_dir};XDG_CONFIG_HOME=${_image_provider_env_dir}/config;XDG_DATA_HOME=${_image_provider_env_dir}/data;XDG_CACHE_HOME=${_image_provider_env_dir}/cache"
+)
+
+add_executable(QmlReaderTest
+    QmlReaderTest.cpp
+    ${CMAKE_SOURCE_DIR}/src/KirifluxImageProvider.cpp
+)
+target_include_directories(QmlReaderTest PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/core
+)
+target_link_libraries(QmlReaderTest PRIVATE
+    kiriflux_core
+    Qt6::Test
+    Qt6::Quick
+    Qt6::Gui
+    KF6::I18nQml
+)
+target_compile_definitions(QmlReaderTest PRIVATE KIRIFLUX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME QmlReaderTest COMMAND QmlReaderTest)
+set(_qml_reader_env_dir "${CMAKE_CURRENT_BINARY_DIR}/test-env/QmlReaderTest")
+set_tests_properties(QmlReaderTest PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;HOME=${_qml_reader_env_dir};XDG_CONFIG_HOME=${_qml_reader_env_dir}/config;XDG_DATA_HOME=${_qml_reader_env_dir}/data;XDG_CACHE_HOME=${_qml_reader_env_dir}/cache"
 )

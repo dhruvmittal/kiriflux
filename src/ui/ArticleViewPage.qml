@@ -3,7 +3,6 @@ import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
-import "ReaderHtml.js" as ReaderHtml
 
 Kirigami.Page {
     id: root
@@ -60,18 +59,76 @@ Kirigami.Page {
     readonly property color flowHeaderBandColor: isDarkTheme ? Qt.lighter(themedBgColor, 1.22) : Qt.darker(themedBgColor, 1.03)
     readonly property color flowCardBorderColor: Qt.rgba(themedTextColor.r, themedTextColor.g, themedTextColor.b, isDarkTheme ? 0.10 : 0.12)
 
-    readonly property var readerHtmlOptions: ({
-        themedBgColor: root.themedBgColor,
-        themedTextColor: root.themedTextColor,
-        themedHighlightColor: root.themedHighlightColor,
-        isDarkTheme: root.isDarkTheme,
-        maxMediaWidth: root.maxMediaWidth,
-        playVideoLabel: i18n("Play Video"),
-        emptyPlaceholder: "<p style='color:#888; text-align:center;'>" + ReaderHtml.escapeHtml(i18n("Select an article to read.")) + "</p>"
-    })
-
     function toProviderImageUrl(url, maxWidth) {
-        return ReaderHtml.toProviderImageUrl(url, maxWidth);
+        return readerBridge.toProviderImageUrl(url, maxWidth !== undefined ? maxWidth : 0);
+    }
+
+    function parseVideoLink(link) {
+        if (!link || !String(link).startsWith("kiriflux-video:")) return null;
+        try {
+            let raw = decodeURIComponent(String(link).slice("kiriflux-video:".length));
+            let parsed = JSON.parse(raw);
+            return (parsed && typeof parsed === "object" && parsed.embedUrl) ? parsed : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function resolveDisplayHoverUrl(link, baseUrl) {
+        if (!link) return "";
+        let s = String(link);
+        if (s.startsWith("kiriflux-img:")) {
+            return readerBridge.resolveUrl(s, baseUrl || "");
+        }
+        if (s.startsWith("kiriflux-video:")) {
+            let info = root.parseVideoLink(s);
+            return info ? (info.openUrl || info.embedUrl || "") : "";
+        }
+        return s;
+    }
+
+    function parseReaderDoc(articleId, html, baseUrl, maxImgWidth) {
+        let effBaseUrl = (baseUrl !== undefined) ? baseUrl : root.articleUrl;
+        let effMaxWidth = (maxImgWidth !== undefined && maxImgWidth > 0)
+            ? Math.min(maxImgWidth, root.maxMediaWidth)
+            : root.computeMaxImgWidth(root.width);
+        let effId = (articleId !== undefined && articleId !== null) ? articleId : 0;
+        return readerBridge.parseArticle(
+            effId,
+            html || "",
+            effBaseUrl || "",
+            root.themedBgColor,
+            root.themedTextColor,
+            root.themedHighlightColor,
+            root.isDarkTheme,
+            effMaxWidth,
+            i18n("Play Video"));
+    }
+
+    function openImageGallery(gallery, clickedSrc) {
+        let list = gallery || [];
+        let startIdx = -1;
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i].src === clickedSrc) {
+                startIdx = i;
+                break;
+            }
+        }
+        if (startIdx >= 0) {
+            imageLightbox.openGallery(list, startIdx);
+        } else if (clickedSrc) {
+            imageLightbox.openSingle(clickedSrc, "");
+        }
+    }
+
+    function openVideoBlock(info) {
+        if (!info) return;
+        root.hoveredLinkUrl = "";
+        videoLightbox.open(
+            info.embedUrl || "",
+            info.openUrl || info.embedUrl || "",
+            info.title || "",
+            info.videoKind || info.kind || "iframe");
     }
 
     function formatMetadata(feedTitle, author, publishedAt) {
@@ -100,12 +157,27 @@ Kirigami.Page {
         return Math.max(80, bucket > 0 ? bucket : raw);
     }
 
-    function formatReaderHtml(html, baseUrl, maxImgWidth) {
-        let effBaseUrl = (baseUrl !== undefined) ? baseUrl : root.articleUrl;
-        let effMaxWidth = (maxImgWidth !== undefined && maxImgWidth > 0)
-            ? Math.min(maxImgWidth, root.maxMediaWidth)
-            : root.computeMaxImgWidth(root.width);
-        return ReaderHtml.formatReaderHtml(html, effBaseUrl, effMaxWidth, root.readerHtmlOptions);
+    function handleReaderLink(link, baseUrl, gallery) {
+        let s = String(link || "");
+        let effBaseUrl = (baseUrl !== undefined && baseUrl !== null) ? String(baseUrl) : String(root.articleUrl || "");
+        if (s.startsWith("kiriflux-img:")) {
+            root.hoveredLinkUrl = "";
+            let clickedSrc = readerBridge.resolveUrl(s, effBaseUrl);
+            root.openImageGallery(gallery || [], clickedSrc);
+        } else if (s.startsWith("kiriflux-video:")) {
+            let info = root.parseVideoLink(s);
+            if (info) {
+                root.openVideoBlock(info);
+            }
+        } else if (s) {
+            let yt = readerBridge.extractYouTubeInfo(s);
+            if (yt && yt.embedUrl) {
+                root.hoveredLinkUrl = "";
+                videoLightbox.open(yt.embedUrl, yt.openUrl, i18n("YouTube Video"), "iframe");
+            } else {
+                Qt.openUrlExternally(s);
+            }
+        }
     }
 
     // Hidden TextEdit for clipboard operations
@@ -292,43 +364,6 @@ Kirigami.Page {
         root.setActiveArticle(0);
     }
 
-    function handleReaderLink(link, baseUrl, articleHtml) {
-        let s = String(link || "");
-        let effBaseUrl = (baseUrl !== undefined && baseUrl !== null) ? String(baseUrl) : String(root.articleUrl || "");
-        if (s.startsWith("kiriflux-img:")) {
-            root.hoveredLinkUrl = "";
-            let clickedSrc = ReaderHtml.resolveImageUrl(s, effBaseUrl);
-            let sourceHtml = (articleHtml !== undefined && articleHtml !== null) ? String(articleHtml) : root.articleContent;
-            let gallery = ReaderHtml.extractArticleImages(sourceHtml, effBaseUrl);
-            let startIdx = -1;
-            for (let i = 0; i < gallery.length; ++i) {
-                if (gallery[i].src === clickedSrc) {
-                    startIdx = i;
-                    break;
-                }
-            }
-            if (startIdx >= 0) {
-                imageLightbox.openGallery(gallery, startIdx);
-            } else {
-                imageLightbox.openSingle(clickedSrc, "");
-            }
-        } else if (s.startsWith("kiriflux-video:")) {
-            let info = ReaderHtml.parseVideoLink(s);
-            if (info) {
-                root.hoveredLinkUrl = "";
-                videoLightbox.open(info.embedUrl || "", info.openUrl || info.embedUrl || "", info.title || "", info.kind || "iframe");
-            }
-        } else if (s) {
-            let yt = ReaderHtml.extractYouTubeInfo(s);
-            if (yt) {
-                root.hoveredLinkUrl = "";
-                videoLightbox.open(yt.embedUrl, yt.openUrl, i18n("YouTube Video"), "iframe");
-            } else {
-                Qt.openUrlExternally(s);
-            }
-        }
-    }
-
     function updateActiveView() {
         if (articleListModel.continuousFlow) {
             return;
@@ -459,10 +494,10 @@ Kirigami.Page {
         readonly property string resolvedContextUrl: {
             if (isImageLink) {
                 let base = contextMenu.targetText ? contextMenu.targetText.baseUrl : contextMenu.fallbackBaseUrl;
-                return ReaderHtml.resolveImageUrl(linkUrl, base || root.articleUrl);
+                return readerBridge.resolveUrl(linkUrl, base || root.articleUrl);
             }
             if (isVideoLink) {
-                let info = ReaderHtml.parseVideoLink(linkUrl);
+                let info = root.parseVideoLink(linkUrl);
                 return info ? (info.openUrl || info.embedUrl || "") : "";
             }
             return linkUrl;
@@ -500,11 +535,13 @@ Kirigami.Page {
 
     component ReaderArticleBlock : RowLayout {
         id: articleBlock
+        property var articleId: null
         property string title: ""
         property string metadata: ""
         property string html: ""
         property string articleUrl: ""
         property int maxImgWidth: root.maxMediaWidth
+        readonly property var readerDoc: root.parseReaderDoc(articleBlock.articleId, articleBlock.html, articleBlock.articleUrl, articleBlock.maxImgWidth)
 
         Layout.fillWidth: true
         spacing: 0
@@ -522,7 +559,7 @@ Kirigami.Page {
                 font: settings.articleViewTitleFont
                 themedTextColor: root.themedTextColor
                 onLinkHoverChanged: (url) => {
-                    root.hoveredLinkUrl = ReaderHtml.resolveDisplayHoverUrl(url, blockTitleText.baseUrl);
+                    root.hoveredLinkUrl = root.resolveDisplayHoverUrl(url, blockTitleText.baseUrl);
                 }
                 onContextMenuRequested: (selectedText, linkUrl, x, y) => {
                     root.openContextMenu(blockTitleText, selectedText, linkUrl, articleBlock.articleUrl, blockTitleText, x, y);
@@ -536,7 +573,7 @@ Kirigami.Page {
                 opacity: 0.7
                 themedTextColor: root.themedTextColor
                 onLinkHoverChanged: (url) => {
-                    root.hoveredLinkUrl = ReaderHtml.resolveDisplayHoverUrl(url, blockMetaText.baseUrl);
+                    root.hoveredLinkUrl = root.resolveDisplayHoverUrl(url, blockMetaText.baseUrl);
                 }
                 onContextMenuRequested: (selectedText, linkUrl, x, y) => {
                     root.openContextMenu(blockMetaText, selectedText, linkUrl, articleBlock.articleUrl, blockMetaText, x, y);
@@ -545,21 +582,35 @@ Kirigami.Page {
 
             Kirigami.Separator { Layout.fillWidth: true }
 
-            ReaderText {
-                id: blockBodyText
-                textFormat: TextEdit.RichText
-                baseUrl: articleBlock.articleUrl
-                font: settings.articleViewTextFont
-                text: root.formatReaderHtml(articleBlock.html, articleBlock.articleUrl, articleBlock.maxImgWidth)
+            ReaderBlockList {
+                id: blockBodyList
+                Layout.fillWidth: true
+                blocks: (articleBlock.readerDoc && articleBlock.readerDoc.blocks) ? articleBlock.readerDoc.blocks : []
+                articleUrl: articleBlock.articleUrl
+                textFont: settings.articleViewTextFont
                 themedTextColor: root.themedTextColor
+                themedBgColor: root.themedBgColor
+                themedHighlightColor: root.themedHighlightColor
+                isDarkTheme: root.isDarkTheme
+                maxMediaWidth: articleBlock.maxImgWidth
                 onLinkActivated: (link) => {
-                    root.handleReaderLink(link, articleBlock.articleUrl, articleBlock.html);
+                    root.handleReaderLink(link, articleBlock.articleUrl, articleBlock.readerDoc.gallery);
                 }
                 onLinkHoverChanged: (url) => {
-                    root.hoveredLinkUrl = ReaderHtml.resolveDisplayHoverUrl(url, blockBodyText.baseUrl);
+                    root.hoveredLinkUrl = root.resolveDisplayHoverUrl(url, articleBlock.articleUrl);
                 }
-                onContextMenuRequested: (selectedText, linkUrl, x, y) => {
-                    root.openContextMenu(blockBodyText, selectedText, linkUrl, articleBlock.articleUrl, blockBodyText, x, y);
+                onImageClicked: (src) => {
+                    root.hoveredLinkUrl = "";
+                    root.openImageGallery(articleBlock.readerDoc.gallery, src);
+                }
+                onVideoClicked: (videoInfo) => {
+                    root.openVideoBlock(videoInfo);
+                }
+                onCopyRequested: (text) => {
+                    root.copyToClipboard(text);
+                }
+                onContextMenuRequested: (targetText, selectedText, linkUrl, x, y) => {
+                    root.openContextMenu(targetText, selectedText, linkUrl, articleBlock.articleUrl, blockBodyList, x, y);
                 }
             }
         }
@@ -836,7 +887,7 @@ Kirigami.Page {
                         articleId: model.id
                         articleIndex: index
                         title: model.title || ""
-                        formattedHtml: root.formatReaderHtml(model.content || "", model.url || "", flowScroll.debouncedMaxImgWidth)
+                        readerDoc: root.parseReaderDoc(model.id, model.content || "", model.url || "", flowScroll.debouncedMaxImgWidth)
                         articleUrl: model.url || ""
                         feedTitle: model.feedTitle || ""
                         feedId: model.feedId
@@ -866,12 +917,18 @@ Kirigami.Page {
                         onStarToggled: articleListModel.toggleStarredById(model.id)
                         onReadToggled: articleListModel.markAsReadById(model.id, model.status === "unread")
                         onOpenRequested: Qt.openUrlExternally(model.url)
-                        onLinkActivated: (link) => root.handleReaderLink(link, model.url || "", model.content || "")
+                        onLinkActivated: (link) => root.handleReaderLink(link, model.url || "", flowCard.readerDoc.gallery)
                         onLinkHoverChanged: (url) => {
-                            root.hoveredLinkUrl = ReaderHtml.resolveDisplayHoverUrl(url, model.url || "");
+                            root.hoveredLinkUrl = root.resolveDisplayHoverUrl(url, model.url || "");
                         }
-                        onContextMenuRequested: (selectedText, linkUrl, x, y) => {
-                            root.openContextMenu(null, selectedText, linkUrl, model.url || "", flowCard, x, y);
+                        onImageClicked: (src) => {
+                            root.hoveredLinkUrl = "";
+                            root.openImageGallery(flowCard.readerDoc.gallery, src);
+                        }
+                        onVideoClicked: (videoInfo) => root.openVideoBlock(videoInfo)
+                        onCopyRequested: (text) => root.copyToClipboard(text)
+                        onContextMenuRequested: (targetText, selectedText, linkUrl, x, y) => {
+                            root.openContextMenu(targetText, selectedText, linkUrl, model.url || "", flowCard, x, y);
                         }
                     }
                 }
@@ -918,6 +975,7 @@ Kirigami.Page {
                     Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing }
 
                     ReaderArticleBlock {
+                        articleId: root.articleId
                         title: root.articleTitle
                         metadata: root.formatMetadata(root.feedTitle, root.author, root.publishedAt)
                         html: root.articleContent

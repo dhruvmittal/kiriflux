@@ -10,7 +10,7 @@ Item {
     property var articleId: null
     property int articleIndex: -1
     property string title: ""
-    property string formattedHtml: ""
+    property var readerDoc: ({ blocks: [], gallery: [] })
     property string articleUrl: ""
     property string feedTitle: ""
     property var feedId: null
@@ -51,7 +51,10 @@ Item {
     signal openRequested()
     signal linkActivated(string link)
     signal linkHoverChanged(string url)
-    signal contextMenuRequested(string selectedText, string linkUrl, real x, real y)
+    signal imageClicked(string src)
+    signal videoClicked(var videoInfo)
+    signal copyRequested(string text)
+    signal contextMenuRequested(Item targetText, string selectedText, string linkUrl, real x, real y)
 
     function fontWithWeight(f, weight) {
         if (!f) return Qt.font({ weight: weight });
@@ -284,22 +287,27 @@ Item {
                     onLinkHoverChanged: (url) => cardRoot.linkHoverChanged(url)
                     onContextMenuRequested: (selectedText, linkUrl, x, y) => {
                         const pos = titleText.mapToItem(cardRoot, x, y);
-                        cardRoot.contextMenuRequested(selectedText, linkUrl, pos.x, pos.y);
+                        cardRoot.contextMenuRequested(titleText, selectedText, linkUrl, pos.x, pos.y);
                     }
                 }
 
-                ReaderText {
-                    id: bodyText
-                    textFormat: TextEdit.RichText
-                    baseUrl: cardRoot.articleUrl
-                    font: cardRoot.textFont
-                    text: cardRoot.formattedHtml
+                ReaderBlockList {
+                    id: bodyBlocks
+                    Layout.fillWidth: true
+                    blocks: (cardRoot.readerDoc && cardRoot.readerDoc.blocks) ? cardRoot.readerDoc.blocks : []
+                    articleUrl: cardRoot.articleUrl
+                    textFont: cardRoot.textFont
                     themedTextColor: cardRoot.themedTextColor
+                    themedBgColor: cardRoot.themedBgColor
+                    maxMediaWidth: cardRoot.maxImgWidth
                     onLinkActivated: (link) => cardRoot.linkActivated(link)
                     onLinkHoverChanged: (url) => cardRoot.linkHoverChanged(url)
-                    onContextMenuRequested: (selectedText, linkUrl, x, y) => {
-                        const pos = bodyText.mapToItem(cardRoot, x, y);
-                        cardRoot.contextMenuRequested(selectedText, linkUrl, pos.x, pos.y);
+                    onImageClicked: (src) => cardRoot.imageClicked(src)
+                    onVideoClicked: (videoInfo) => cardRoot.videoClicked(videoInfo)
+                    onCopyRequested: (text) => cardRoot.copyRequested(text)
+                    onContextMenuRequested: (targetText, selectedText, linkUrl, x, y) => {
+                        const pos = bodyBlocks.mapToItem(cardRoot, x, y);
+                        cardRoot.contextMenuRequested(targetText, selectedText, linkUrl, pos.x, pos.y);
                     }
                 }
             }
