@@ -69,7 +69,6 @@
             qtWrapperArgs=(
               --unset NIXPKGS_QT6_QML_IMPORT_PATH
               --unset QML2_IMPORT_PATH
-              --set QML_DISABLE_DISK_CACHE "1"
               --set QTWEBENGINEPROCESS_PATH "${pkgs.kdePackages.qtwebengine}/libexec/QtWebEngineProcess"
               --set QTWEBENGINE_RESOURCES_PATH "${pkgs.kdePackages.qtwebengine}/resources"
               --set QTWEBENGINE_LOCALES_PATH "${pkgs.kdePackages.qtwebengine}/translations/qtwebengine_locales"

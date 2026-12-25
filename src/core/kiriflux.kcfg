@@ -92,7 +92,7 @@
     </entry>
     <entry name="UseReaderMode" type="Bool">
       <label>Use native Qt Text instead of Chromium WebView</label>
-      <default>false</default>
+      <default>true</default>
     </entry>
     <entry name="CloseReadingPaneOnReset" type="Bool">
       <label>Close reading pane when switching filters or feeds</label>

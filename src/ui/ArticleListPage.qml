@@ -36,6 +36,11 @@ Kirigami.Page {
     
     title: articleListModel.currentName
 
+    readonly property font unreadTitleFont: root.fontWithWeight(settings ? settings.articleListTitleFont : null, Font.Bold)
+    readonly property font readTitleFont: root.fontWithWeight(
+        settings ? settings.articleListTitleFont : null,
+        (settings && settings.articleListTitleFont) ? settings.articleListTitleFont.weight : Font.Normal)
+
     function fontWithWeight(f, weight) {
         if (!f) return Qt.font({ weight: weight });
         let spec = {
@@ -434,11 +439,7 @@ Kirigami.Page {
                                 id: titleLabel
                                 text: model.title
                                 textFormat: Text.PlainText
-                                font: root.fontWithWeight(
-                                    settings ? settings.articleListTitleFont : null,
-                                    model.status === "unread"
-                                        ? Font.Bold
-                                        : (settings && settings.articleListTitleFont ? settings.articleListTitleFont.weight : Font.Normal))
+                                font: model.status === "unread" ? root.unreadTitleFont : root.readTitleFont
                                 elide: Text.ElideRight
                                 maximumLineCount: settings ? settings.titleLines : 1
                                 wrapMode: (settings && settings.titleLines > 1) ? Text.WordWrap : Text.NoWrap

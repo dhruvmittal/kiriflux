@@ -95,7 +95,9 @@ Kirigami.Page {
         } else {
             contentWidth = Math.min(root.maxReaderWidth, Math.max(0, w - Kirigami.Units.largeSpacing * 4));
         }
-        return Math.max(80, Math.min(Math.floor(contentWidth), root.maxMediaWidth));
+        let raw = Math.min(Math.floor(contentWidth), root.maxMediaWidth);
+        let bucket = Math.floor(raw / 64) * 64;
+        return Math.max(80, bucket > 0 ? bucket : raw);
     }
 
     function formatReaderHtml(html, baseUrl, maxImgWidth) {
@@ -343,6 +345,13 @@ Kirigami.Page {
                 root.programmaticScroll = false;
             }
         }
+    }
+
+    Timer {
+        id: flowActiveSyncTimer
+        interval: 100
+        repeat: false
+        onTriggered: root.syncActiveCardFromFlow()
     }
 
     Timer {
@@ -763,11 +772,17 @@ Kirigami.Page {
                     onDraggingChanged: {
                         if (dragging) {
                             root.markUserScrolled();
+                        } else if (!flicking && root.userScrolled && !root.programmaticScroll) {
+                            flowActiveSyncTimer.stop();
+                            root.syncActiveCardFromFlow();
                         }
                     }
                     onFlickingChanged: {
                         if (flicking) {
                             root.markUserScrolled();
+                        } else if (!dragging && root.userScrolled && !root.programmaticScroll) {
+                            flowActiveSyncTimer.stop();
+                            root.syncActiveCardFromFlow();
                         }
                     }
                     onContentYChanged: {
@@ -784,7 +799,9 @@ Kirigami.Page {
                                     root.scrolledDown = false;
                                     flowScrollTimer.stop();
                                 }
-                                root.syncActiveCardFromFlow();
+                                if (!flowActiveSyncTimer.running) {
+                                    flowActiveSyncTimer.start();
+                                }
                                 if (root.scrolledDown) {
                                     flowScrollTimer.restart();
                                 }
@@ -917,7 +934,7 @@ Kirigami.Page {
         id: webArticleView
         anchors.fill: parent
         appSettings: root.appSettings
-        active: !articleListModel.continuousFlow && (root.appSettings ? !root.appSettings.useReaderMode : false)
+        active: !articleListModel.continuousFlow && root.articleId !== null && (root.appSettings ? !root.appSettings.useReaderMode : false)
         visible: !articleListModel.continuousFlow && root.articleId !== null
         articleTitle: root.articleTitle
         articleContent: root.articleContent

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import QtWebEngine
 
@@ -107,6 +108,10 @@ Item {
 
                 settings.pluginsEnabled: false
                 settings.javascriptEnabled: true
+
+                lifecycleState: (!webViewRoot.visible || (webViewRoot.Window.window && webViewRoot.Window.window.visibility === Window.Minimized))
+                    ? WebEngineView.LifecycleState.Frozen
+                    : WebEngineView.LifecycleState.Active
 
                 property bool webViewReady: false
 

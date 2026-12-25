@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -355,13 +356,15 @@ Kirigami.ApplicationWindow {
 
     // Guaranteed visible progress bar overlay
     Item {
+        id: syncProgressOverlay
         parent: root.overlay
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         height: 3
         z: 99999
-        visible: syncEngine.isSyncing
+        readonly property bool windowVisibleForAnim: root.visible && root.visibility !== Window.Minimized && Qt.application.state === Qt.ApplicationActive
+        visible: syncEngine.isSyncing && root.visible && root.visibility !== Window.Minimized
 
         Rectangle {
             id: progressIndicator
@@ -375,7 +378,7 @@ Kirigami.ApplicationWindow {
                 from: -progressIndicator.width
                 to: root.width
                 duration: 1000
-                running: syncEngine.isSyncing
+                running: syncEngine.isSyncing && syncProgressOverlay.windowVisibleForAnim
             }
         }
     }

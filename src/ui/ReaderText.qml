@@ -43,7 +43,7 @@ TextEdit {
     }
 
     HoverHandler {
-        cursorShape: (readerText.linkAt(point.position.x, point.position.y) !== "") ? Qt.PointingHandCursor : Qt.IBeamCursor
+        cursorShape: readerText.hoveredLinkUrl !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
         onHoveredChanged: {
             if (!hovered && readerText.hoveredLinkUrl !== "") {
                 readerText.hoveredLinkUrl = "";

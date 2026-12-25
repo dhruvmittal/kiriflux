@@ -29,6 +29,7 @@ private slots:
         QVERIFY(s->leftPaneWidth() > 0);
         QVERIFY(s->centerPaneWidth() > 0);
         QCOMPARE(s->filterMode(), QStringLiteral("all"));
+        QCOMPARE(s->useReaderMode(), true);
 
         // Verify font defaults never have negative sizes
         QVERIFY(s->articleViewTitleFont().pointSizeF() > 0 || s->articleViewTitleFont().pixelSize() > 0);
