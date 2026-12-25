@@ -5,6 +5,7 @@
 #include "FeedListModel.h"
 #include "ArticleListModel.h"
 #include "CategoryListModel.h"
+#include "SidebarModel.h"
 #include "NetworkManager.h"
 #include "kiriflux.h"
 #include <KAboutData>
@@ -43,6 +44,7 @@ bool AppController::init()
     m_feedListModel = new FeedListModel(m_syncEngine, this);
     m_articleListModel = new ArticleListModel(m_syncEngine, this);
     m_categoryListModel = new CategoryListModel(m_syncEngine, this);
+    m_sidebarModel = new SidebarModel(m_categoryListModel, m_feedListModel, this);
 
     m_syncEngine->startIntervalSync();
     QTimer::singleShot(2000, m_syncEngine, &SyncEngine::startStartupSync);
@@ -62,4 +64,5 @@ void AppController::registerContextProperties(QQmlApplicationEngine* engine)
     ctx->setContextProperty(QStringLiteral("feedListModel"), m_feedListModel);
     ctx->setContextProperty(QStringLiteral("articleListModel"), m_articleListModel);
     ctx->setContextProperty(QStringLiteral("categoryListModel"), m_categoryListModel);
+    ctx->setContextProperty(QStringLiteral("sidebarModel"), m_sidebarModel);
 }

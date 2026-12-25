@@ -124,171 +124,219 @@ Kirigami.GlobalDrawer {
         }
     }
 
-    ColumnLayout {
+    ListView {
+        id: sidebarListView
         Layout.fillWidth: true
-        spacing: 0
+        Layout.fillHeight: true
+        model: sidebarModel
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
 
-            // 1. All Articles
-            QQC2.ItemDelegate {
-                font: settings.leftPaneFont
-                Layout.fillWidth: true
-                highlighted: articleListModel.currentFeedId === -1 && articleListModel.currentCategoryId === -1
-                text: i18n("All Articles")
-                icon.name: "view-list-details"
+        delegate: Item {
+            id: rowRoot
+            width: ListView.view ? ListView.view.width : 0
+            implicitHeight: rowLoader.item ? rowLoader.item.implicitHeight : 0
+            height: implicitHeight
+
+            readonly property int rowType: model.rowType
+            readonly property var itemId: model.itemId
+            readonly property string rowTitle: model.title
+            readonly property int unreadCount: model.unreadCount
+            readonly property bool expanded: model.expanded
+            readonly property var iconId: model.iconId
+            readonly property bool hasIcon: model.hasIcon
+
+            Loader {
+                id: rowLoader
+                width: rowRoot.width
+                sourceComponent: {
+                    switch (rowRoot.rowType) {
+                    case 0: return allArticlesComponent;
+                    case 1: return sectionHeaderComponent;
+                    case 2: return categoryRowComponent;
+                    case 3: return nestedFeedRowComponent;
+                    case 4: return flatFeedRowComponent;
+                    default: return null;
+                    }
+                }
+                onLoaded: {
+                    if (item && "rowData" in item) {
+                        item.rowData = rowRoot;
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: allArticlesComponent
+        QQC2.ItemDelegate {
+            property var rowData: null
+            font: settings.leftPaneFont
+            highlighted: articleListModel.currentFeedId === -1 && articleListModel.currentCategoryId === -1
+            text: rowData ? rowData.rowTitle : i18n("All Articles")
+            icon.name: "view-list-details"
+            onClicked: {
+                articleListModel.currentFeedId = -1;
+                articleListModel.currentCategoryId = -1;
+            }
+        }
+    }
+
+    Component {
+        id: sectionHeaderComponent
+        Kirigami.ListSectionHeader {
+            property var rowData: null
+            text: rowData ? rowData.rowTitle : ""
+        }
+    }
+
+    Component {
+        id: categoryRowComponent
+        QQC2.ItemDelegate {
+            id: categoryDelegate
+            property var rowData: null
+            font: settings.leftPaneFont
+            highlighted: rowData && articleListModel.currentCategoryId === rowData.itemId
+            onClicked: {
+                if (rowData) {
+                    articleListModel.currentCategoryId = rowData.itemId;
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
                 onClicked: {
-                    articleListModel.currentFeedId = -1;
-                    articleListModel.currentCategoryId = -1;
-                }
-            }
-
-            // 2. Categories Section
-            Kirigami.ListSectionHeader {
-                Layout.fillWidth: true
-                text: i18n("Categories")
-            }
-
-            Repeater {
-                model: categoryListModel
-                delegate: ColumnLayout {
-                    id: categoryItem
-                    Layout.fillWidth: true
-                    spacing: 0
-                    property bool expanded: false
-                    property var catId: model.id
-
-                    QQC2.ItemDelegate {
-                        id: categoryDelegate
-                        font: settings.leftPaneFont
-                        Layout.fillWidth: true
-                        highlighted: articleListModel.currentCategoryId === categoryItem.catId
-                        onClicked: {
-                            articleListModel.currentCategoryId = categoryItem.catId;
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            acceptedButtons: Qt.RightButton
-                            onClicked: scopeContextMenu.openForCategory(categoryItem.catId)
-                        }
-
-                        contentItem: RowLayout {
-                            Kirigami.Icon {
-                                source: categoryItem.expanded ? "arrow-down" : "arrow-right"
-                                implicitWidth: Kirigami.Units.iconSizes.small
-                                implicitHeight: Kirigami.Units.iconSizes.small
-                                selected: categoryDelegate.highlighted
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: (mouse) => {
-                                        categoryItem.expanded = !categoryItem.expanded
-                                        mouse.accepted = true
-                                    }
-                                }
-                            }
-                            QQC2.Label {
-                                text: model.title
-                                Layout.fillWidth: true
-                                elide: Text.ElideRight
-                                font.bold: model.unreadCount > 0
-                                color: categoryDelegate.highlighted
-                                    ? Kirigami.Theme.highlightedTextColor
-                                    : Kirigami.Theme.textColor
-                            }
-                            UnreadBadge {
-                                count: model.unreadCount
-                                highlighted: categoryDelegate.highlighted
-                            }
-                        }
-                    }
-
-                    // Feeds in this category
-                    // shortcut: expanded categories filter full feedListModel; switch to a QSortFilterProxyModel if expanding many categories with 200+ feeds
-                    Repeater {
-                        model: categoryItem.expanded ? feedListModel : null
-                        delegate: QQC2.ItemDelegate {
-                            id: nestedFeedDelegate
-                            font: settings.leftPaneFont
-                            Layout.fillWidth: true
-                            visible: model.categoryId === categoryItem.catId
-                            Layout.leftMargin: Kirigami.Units.largeSpacing
-                            highlighted: articleListModel.currentFeedId === model.id
-                            onClicked: articleListModel.currentFeedId = model.id
-
-                            MouseArea {
-                                anchors.fill: parent
-                                acceptedButtons: Qt.RightButton
-                                onClicked: scopeContextMenu.openForFeed(model.id)
-                            }
-                            
-                            contentItem: RowLayout {
-                                QQC2.Label {
-                                    text: model.title
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                    font.bold: model.unreadCount > 0
-                                    color: nestedFeedDelegate.highlighted
-                                        ? Kirigami.Theme.highlightedTextColor
-                                        : Kirigami.Theme.textColor
-                                }
-                                UnreadBadge {
-                                    count: model.unreadCount
-                                    highlighted: nestedFeedDelegate.highlighted
-                                }
-                            }
-                        }
+                    if (categoryDelegate.rowData) {
+                        scopeContextMenu.openForCategory(categoryDelegate.rowData.itemId);
                     }
                 }
             }
 
-            // 3. Feeds Section (Flat list)
-            Kirigami.ListSectionHeader {
-                Layout.fillWidth: true
-                text: i18n("Feeds")
-            }
-
-            Repeater {
-                model: feedListModel
-                delegate: QQC2.ItemDelegate {
-                    id: flatFeedDelegate
-                    font: settings.leftPaneFont
-                    Layout.fillWidth: true
-                    highlighted: articleListModel.currentFeedId === model.id
-                    onClicked: articleListModel.currentFeedId = model.id
-
+            contentItem: RowLayout {
+                Kirigami.Icon {
+                    source: (categoryDelegate.rowData && categoryDelegate.rowData.expanded) ? "arrow-down" : "arrow-right"
+                    implicitWidth: Kirigami.Units.iconSizes.small
+                    implicitHeight: Kirigami.Units.iconSizes.small
+                    selected: categoryDelegate.highlighted
                     MouseArea {
                         anchors.fill: parent
-                        acceptedButtons: Qt.RightButton
-                        onClicked: scopeContextMenu.openForFeed(model.id)
+                        onClicked: (mouse) => {
+                            if (categoryDelegate.rowData) {
+                                sidebarModel.toggleCategoryExpanded(categoryDelegate.rowData.itemId);
+                            }
+                            mouse.accepted = true;
+                        }
                     }
-                    
-                    contentItem: RowLayout {
-                        Kirigami.Icon {
-                            source: model.hasIcon ? ("image://kiriflux/feed-icon/" + model.id + "?v=" + model.iconId) : "rss"
-                            fallback: "rss"
-                            isMask: !model.hasIcon
-                            implicitWidth: Kirigami.Units.iconSizes.small
-                            implicitHeight: Kirigami.Units.iconSizes.small
-                            selected: !model.hasIcon && flatFeedDelegate.highlighted
-                        }
-                        QQC2.Label {
-                            text: model.title
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            font.bold: model.unreadCount > 0
-                            color: flatFeedDelegate.highlighted
-                                ? Kirigami.Theme.highlightedTextColor
-                                : Kirigami.Theme.textColor
-                        }
-                        UnreadBadge {
-                            count: model.unreadCount
-                            highlighted: flatFeedDelegate.highlighted
-                        }
+                }
+                QQC2.Label {
+                    text: categoryDelegate.rowData ? categoryDelegate.rowData.rowTitle : ""
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.bold: categoryDelegate.rowData && categoryDelegate.rowData.unreadCount > 0
+                    color: categoryDelegate.highlighted
+                        ? Kirigami.Theme.highlightedTextColor
+                        : Kirigami.Theme.textColor
+                }
+                UnreadBadge {
+                    count: categoryDelegate.rowData ? categoryDelegate.rowData.unreadCount : 0
+                    highlighted: categoryDelegate.highlighted
+                }
+            }
+        }
+    }
+
+    Component {
+        id: nestedFeedRowComponent
+        QQC2.ItemDelegate {
+            id: nestedFeedDelegate
+            property var rowData: null
+            font: settings.leftPaneFont
+            leftPadding: Kirigami.Units.largeSpacing * 2
+            highlighted: rowData && articleListModel.currentFeedId === rowData.itemId
+            onClicked: {
+                if (rowData) {
+                    articleListModel.currentFeedId = rowData.itemId;
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: {
+                    if (nestedFeedDelegate.rowData) {
+                        scopeContextMenu.openForFeed(nestedFeedDelegate.rowData.itemId);
                     }
                 }
             }
 
-            Item {
-                Layout.fillHeight: true
+            contentItem: RowLayout {
+                QQC2.Label {
+                    text: nestedFeedDelegate.rowData ? nestedFeedDelegate.rowData.rowTitle : ""
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.bold: nestedFeedDelegate.rowData && nestedFeedDelegate.rowData.unreadCount > 0
+                    color: nestedFeedDelegate.highlighted
+                        ? Kirigami.Theme.highlightedTextColor
+                        : Kirigami.Theme.textColor
+                }
+                UnreadBadge {
+                    count: nestedFeedDelegate.rowData ? nestedFeedDelegate.rowData.unreadCount : 0
+                    highlighted: nestedFeedDelegate.highlighted
+                }
             }
+        }
+    }
+
+    Component {
+        id: flatFeedRowComponent
+        QQC2.ItemDelegate {
+            id: flatFeedDelegate
+            property var rowData: null
+            font: settings.leftPaneFont
+            highlighted: rowData && articleListModel.currentFeedId === rowData.itemId
+            onClicked: {
+                if (rowData) {
+                    articleListModel.currentFeedId = rowData.itemId;
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: {
+                    if (flatFeedDelegate.rowData) {
+                        scopeContextMenu.openForFeed(flatFeedDelegate.rowData.itemId);
+                    }
+                }
+            }
+
+            contentItem: RowLayout {
+                Kirigami.Icon {
+                    source: (flatFeedDelegate.rowData && flatFeedDelegate.rowData.hasIcon)
+                        ? ("image://kiriflux/feed-icon/" + flatFeedDelegate.rowData.itemId + "?v=" + flatFeedDelegate.rowData.iconId)
+                        : "rss"
+                    fallback: "rss"
+                    isMask: !(flatFeedDelegate.rowData && flatFeedDelegate.rowData.hasIcon)
+                    implicitWidth: Kirigami.Units.iconSizes.small
+                    implicitHeight: Kirigami.Units.iconSizes.small
+                    selected: !(flatFeedDelegate.rowData && flatFeedDelegate.rowData.hasIcon) && flatFeedDelegate.highlighted
+                }
+                QQC2.Label {
+                    text: flatFeedDelegate.rowData ? flatFeedDelegate.rowData.rowTitle : ""
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.bold: flatFeedDelegate.rowData && flatFeedDelegate.rowData.unreadCount > 0
+                    color: flatFeedDelegate.highlighted
+                        ? Kirigami.Theme.highlightedTextColor
+                        : Kirigami.Theme.textColor
+                }
+                UnreadBadge {
+                    count: flatFeedDelegate.rowData ? flatFeedDelegate.rowData.unreadCount : 0
+                    highlighted: flatFeedDelegate.highlighted
+                }
+            }
+        }
     }
 }

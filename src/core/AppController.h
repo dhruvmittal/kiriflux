@@ -8,6 +8,7 @@
 class FeedListModel;
 class ArticleListModel;
 class CategoryListModel;
+class SidebarModel;
 class SyncEngine;
 
 class AppController : public QObject
@@ -24,10 +25,12 @@ public:
     FeedListModel* feedListModel() const { return m_feedListModel; }
     ArticleListModel* articleListModel() const { return m_articleListModel; }
     CategoryListModel* categoryListModel() const { return m_categoryListModel; }
+    SidebarModel* sidebarModel() const { return m_sidebarModel; }
 
 private:
     SyncEngine *m_syncEngine{nullptr};
     FeedListModel *m_feedListModel{nullptr};
     ArticleListModel *m_articleListModel{nullptr};
     CategoryListModel *m_categoryListModel{nullptr};
+    SidebarModel *m_sidebarModel{nullptr};
 };

@@ -8,6 +8,7 @@ set(kiriflux_core_SRCS
     FeedListModel.cpp
     ArticleListModel.cpp
     CategoryListModel.cpp
+    SidebarModel.cpp
     KirifluxLogging.cpp
     NetworkManager.cpp
 )
