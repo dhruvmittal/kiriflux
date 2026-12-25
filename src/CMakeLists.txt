@@ -16,6 +16,8 @@ qt_add_qml_module(kiriflux
         ui/FeedsDrawer.qml
         ui/ArticleListPage.qml
         ui/ArticleViewPage.qml
+        ui/ContinuousFlowView.qml
+        ui/NativeReaderView.qml
         ui/FlowArticleCard.qml
         ui/ImageLightbox.qml
         ui/ReaderBlockList.qml

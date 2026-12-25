@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls as QQC2
+import org.kde.kirigami as Kirigami
+
+Item {
+    id: flowRoot
+
+    property var activeArticleId: null
+    property int maxFlowCardWidth: 780
+    property int maxMediaWidth: 720
+    property color themedTextColor: Kirigami.Theme.textColor
+    property color themedBgColor: Kirigami.Theme.backgroundColor
+    property color flowCanvasColor: themedBgColor
+    property color flowCardColor: themedBgColor
+    property color flowHeaderBandColor: themedBgColor
+    property color flowCardBorderColor: Qt.rgba(themedTextColor.r, themedTextColor.g, themedTextColor.b, 0.12)
+    property var parseDocFunc: null
+
+    property int pendingScrollIndex: -1
+    property bool programmaticScroll: false
+    property bool userScrolled: false
+    property bool scrolledDown: false
+    property real lastFlowContentY: 0
+    property int lastSyncedFlowIndex: -1
+
+    signal activeIndexChanged(int index)
+    signal cardSelected(int index)
+    signal linkActivated(string link, string baseUrl, var gallery)
+    signal linkHoverChanged(string url, string baseUrl)
+    signal imageClicked(string src, var gallery)
+    signal videoClicked(var videoInfo)
+    signal copyRequested(string text)
+    signal contextMenuRequested(Item targetText, string selectedText, string linkUrl, string baseUrl, Item sourceItem, real x, real y)
+
+    function computeMaxImgWidth(containerWidth) {
+        let w = (containerWidth > 0) ? containerWidth : flowRoot.width;
+        let cardWidth = Math.min(flowRoot.maxFlowCardWidth, Math.max(0, w - Kirigami.Units.largeSpacing * 4));
+        let contentWidth = cardWidth - 2 - Kirigami.Units.largeSpacing * 4;
+        let raw = Math.min(Math.floor(contentWidth), flowRoot.maxMediaWidth);
+        let bucket = Math.floor(raw / 64) * 64;
+        return Math.max(80, bucket > 0 ? bucket : raw);
+    }
+
+    function resetScrollState() {
+        flowScrollTimer.stop();
+        flowActiveSyncTimer.stop();
+        programmaticScrollSettleTimer.stop();
+        flowRoot.userScrolled = false;
+        flowRoot.scrolledDown = false;
+        flowRoot.programmaticScroll = false;
+        flowRoot.pendingScrollIndex = -1;
+        flowRoot.lastSyncedFlowIndex = -1;
+    }
+
+    function resetUserScrollTracking() {
+        flowRoot.userScrolled = false;
+        flowRoot.scrolledDown = false;
+        flowRoot.lastSyncedFlowIndex = -1;
+        flowScrollTimer.stop();
+    }
+
+    function scrollToArticleIndex(index) {
+        if (index < 0) return;
+        flowRoot.pendingScrollIndex = index;
+        flowRoot.userScrolled = false;
+        flowRoot.scrolledDown = false;
+        flowRoot.lastSyncedFlowIndex = index;
+        flowScrollTimer.stop();
+        flowRoot.programmaticScroll = true;
+        programmaticScrollSettleTimer.restart();
+        Qt.callLater(flowRoot.tryApplyPendingScroll);
+    }
+
+    function tryApplyPendingScroll() {
+        if (flowRoot.pendingScrollIndex < 0) return;
+        if (flowListView.height <= 0 || flowListView.count <= flowRoot.pendingScrollIndex) return;
+
+        let targetIndex = flowRoot.pendingScrollIndex;
+        flowRoot.pendingScrollIndex = -1;
+        flowRoot.programmaticScroll = true;
+        flowRoot.userScrolled = false;
+        flowRoot.scrolledDown = false;
+        flowRoot.lastSyncedFlowIndex = targetIndex;
+        flowScrollTimer.stop();
+        flowListView.positionViewAtIndex(targetIndex, ListView.Beginning);
+        flowRoot.lastFlowContentY = flowListView.contentY;
+        programmaticScrollSettleTimer.restart();
+    }
+
+    function markUserScrolled() {
+        programmaticScrollSettleTimer.stop();
+        flowRoot.programmaticScroll = false;
+        flowRoot.pendingScrollIndex = -1;
+        flowRoot.userScrolled = true;
+    }
+
+    function sampleActiveIndex() {
+        if (flowListView.count === 0) return -1;
+        if (flowListView.contentY <= flowListView.originY + 8) return 0;
+        let maxY = flowListView.originY + Math.max(0, flowListView.contentHeight - flowListView.height);
+        if (maxY > flowListView.originY && flowListView.contentY >= maxY - 8) return flowListView.count - 1;
+        let probeY = flowListView.contentY + Math.min(220, flowListView.height * 0.25);
+        let idx = flowListView.indexAt(flowListView.width / 2, probeY);
+        if (idx < 0) {
+            idx = flowListView.indexAt(flowListView.width / 2, probeY + 48);
+        }
+        return idx;
+    }
+
+    function syncActiveCardFromFlow() {
+        if (flowRoot.programmaticScroll || flowListView.count === 0) return;
+        let idx = flowRoot.sampleActiveIndex();
+        if (idx >= 0 && idx !== flowRoot.lastSyncedFlowIndex) {
+            flowRoot.lastSyncedFlowIndex = idx;
+            flowRoot.activeIndexChanged(idx);
+        }
+    }
+
+    function scrollByPage(direction) {
+        let dir = (direction === undefined || direction === null) ? 1 : direction;
+        flowRoot.markUserScrolled();
+        if (dir > 0) {
+            flowRoot.scrolledDown = true;
+        } else {
+            flowRoot.scrolledDown = false;
+            flowScrollTimer.stop();
+        }
+        let minY = flowListView.originY;
+        let maxY = flowListView.originY + Math.max(0, flowListView.contentHeight - flowListView.height);
+        flowListView.contentY = Math.min(maxY, Math.max(minY, flowListView.contentY + flowListView.height * 0.85 * dir));
+        flowRoot.lastFlowContentY = flowListView.contentY;
+        flowRoot.syncActiveCardFromFlow();
+        if (dir > 0) {
+            flowScrollTimer.restart();
+        }
+    }
+
+    Timer {
+        id: programmaticScrollSettleTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            if (flowRoot.pendingScrollIndex < 0) {
+                flowRoot.programmaticScroll = false;
+            }
+        }
+    }
+
+    Timer {
+        id: flowActiveSyncTimer
+        interval: 100
+        repeat: false
+        onTriggered: flowRoot.syncActiveCardFromFlow()
+    }
+
+    Timer {
+        id: flowScrollTimer
+        interval: 200
+        repeat: false
+        onTriggered: {
+            if (!flowRoot.userScrolled || !flowRoot.scrolledDown || flowRoot.programmaticScroll) return;
+            if (!settings || !settings.markAsReadOnScroll) return;
+            if (articleListModel.searchQuery.trim() !== "") return;
+            if (flowListView.count === 0) return;
+
+            let idx = flowRoot.sampleActiveIndex();
+            if (idx > 0) {
+                articleListModel.markReadUpTo(idx);
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: flowRoot.flowCanvasColor
+    }
+
+    QQC2.ScrollView {
+        id: flowScroll
+        anchors.fill: parent
+        QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+
+        property int debouncedMaxImgWidth: flowRoot.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : flowRoot.width)
+
+        Component.onCompleted: {
+            for (let i = 0; i < flowScroll.resources.length; ++i) {
+                let r = flowScroll.resources[i];
+                if (r && typeof r.wheel === "function") {
+                    r.wheel.connect(function() { flowRoot.markUserScrolled(); });
+                }
+            }
+        }
+
+        ListView {
+            id: flowListView
+            model: articleListModel
+            spacing: 0
+            cacheBuffer: 700
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            Timer {
+                id: imgWidthDebounceTimer
+                interval: 150
+                repeat: false
+                onTriggered: {
+                    flowScroll.debouncedMaxImgWidth = flowRoot.computeMaxImgWidth(
+                        flowListView.width > 0 ? flowListView.width : flowRoot.width);
+                }
+            }
+
+            Connections {
+                target: flowScroll.QQC2.ScrollBar.vertical
+                function onPressedChanged() {
+                    if (flowScroll.QQC2.ScrollBar.vertical && flowScroll.QQC2.ScrollBar.vertical.pressed) {
+                        flowRoot.markUserScrolled();
+                    }
+                }
+            }
+
+            onWidthChanged: imgWidthDebounceTimer.restart()
+            onHeightChanged: Qt.callLater(flowRoot.tryApplyPendingScroll)
+            onCountChanged: Qt.callLater(flowRoot.tryApplyPendingScroll)
+
+            onDraggingChanged: {
+                if (dragging) {
+                    flowRoot.markUserScrolled();
+                } else if (!flicking && flowRoot.userScrolled && !flowRoot.programmaticScroll) {
+                    flowActiveSyncTimer.stop();
+                    flowRoot.syncActiveCardFromFlow();
+                }
+            }
+            onFlickingChanged: {
+                if (flicking) {
+                    flowRoot.markUserScrolled();
+                } else if (!dragging && flowRoot.userScrolled && !flowRoot.programmaticScroll) {
+                    flowActiveSyncTimer.stop();
+                    flowRoot.syncActiveCardFromFlow();
+                }
+            }
+            onContentYChanged: {
+                let delta = contentY - flowRoot.lastFlowContentY;
+                flowRoot.lastFlowContentY = contentY;
+                if (!flowRoot.programmaticScroll) {
+                    if (dragging || flicking || (flowScroll.QQC2.ScrollBar.vertical && flowScroll.QQC2.ScrollBar.vertical.pressed)) {
+                        flowRoot.userScrolled = true;
+                    }
+                    if (flowRoot.userScrolled) {
+                        if (delta > 0.1) {
+                            flowRoot.scrolledDown = true;
+                        } else if (delta < -0.1) {
+                            flowRoot.scrolledDown = false;
+                            flowScrollTimer.stop();
+                        }
+                        if (!flowActiveSyncTimer.running) {
+                            flowActiveSyncTimer.start();
+                        }
+                        if (flowRoot.scrolledDown) {
+                            flowScrollTimer.restart();
+                        }
+                    }
+                }
+            }
+
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Down || event.key === Qt.Key_Up
+                    || event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp
+                    || event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                    flowRoot.markUserScrolled();
+                }
+            }
+
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                blocking: false
+                onWheel: (event) => {
+                    event.accepted = false;
+                    flowRoot.markUserScrolled();
+                }
+            }
+
+            delegate: FlowArticleCard {
+                id: flowCard
+                width: ListView.view ? ListView.view.width : 0
+                articleId: model.id
+                articleIndex: index
+                title: model.title || ""
+                readerDoc: flowRoot.parseDocFunc
+                    ? flowRoot.parseDocFunc(model.id, model.content || "", model.url || "", flowScroll.debouncedMaxImgWidth)
+                    : ({ blocks: [], gallery: [] })
+                articleUrl: model.url || ""
+                feedTitle: model.feedTitle || ""
+                feedId: model.feedId
+                feedHasIcon: Boolean(model.feedHasIcon)
+                feedIconId: model.feedIconId
+                author: model.author || ""
+                publishedAt: model.publishedAt
+                status: model.status || ""
+                isStarred: Boolean(model.starred)
+                isActive: flowRoot.activeArticleId !== null && model.id === flowRoot.activeArticleId
+                isLastItem: index === articleListModel.count - 1
+                maxFlowCardWidth: flowRoot.maxFlowCardWidth
+                maxMediaWidth: flowRoot.maxMediaWidth
+                titleFont: settings.articleViewTitleFont
+                infoFont: settings.articleViewInfoFont
+                textFont: settings.articleViewTextFont
+                themedTextColor: flowRoot.themedTextColor
+                themedBgColor: flowRoot.themedBgColor
+                cardColor: flowRoot.flowCardColor
+                headerBandColor: flowRoot.flowHeaderBandColor
+                cardBorderColor: flowRoot.flowCardBorderColor
+
+                onCardClicked: flowRoot.cardSelected(index)
+                onStarToggled: articleListModel.toggleStarredById(model.id)
+                onReadToggled: articleListModel.markAsReadById(model.id, model.status === "unread")
+                onOpenRequested: Qt.openUrlExternally(model.url)
+                onLinkActivated: (link) => flowRoot.linkActivated(link, model.url || "", flowCard.readerDoc.gallery)
+                onLinkHoverChanged: (url) => flowRoot.linkHoverChanged(url, model.url || "")
+                onImageClicked: (src) => flowRoot.imageClicked(src, flowCard.readerDoc.gallery)
+                onVideoClicked: (videoInfo) => flowRoot.videoClicked(videoInfo)
+                onCopyRequested: (text) => flowRoot.copyRequested(text)
+                onContextMenuRequested: (targetText, selectedText, linkUrl, x, y) => {
+                    flowRoot.contextMenuRequested(targetText, selectedText, linkUrl, model.url || "", flowCard, x, y);
+                }
+            }
+        }
+    }
+
+    Component.onCompleted: Qt.callLater(flowRoot.tryApplyPendingScroll)
+}

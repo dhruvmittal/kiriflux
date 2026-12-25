@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+QQC2.ScrollView {
+    id: readerScroll
+    QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+    contentWidth: availableWidth
+
+    property var articleId: null
+    property string articleTitle: ""
+    property string articleMetadata: ""
+    property string articleContent: ""
+    property string articleUrl: ""
+    property int maxReaderWidth: 760
+    property int maxMediaWidth: 720
+    property color themedTextColor: Kirigami.Theme.textColor
+    property color themedBgColor: Kirigami.Theme.backgroundColor
+    property color themedHighlightColor: Kirigami.Theme.highlightColor
+    property bool isDarkTheme: (themedBgColor.r + themedBgColor.g + themedBgColor.b) < 1.5
+    property var parseDocFunc: null
+
+    signal linkActivated(string link, string baseUrl, var gallery)
+    signal linkHoverChanged(string url, string baseUrl)
+    signal imageClicked(string src, var gallery)
+    signal videoClicked(var videoInfo)
+    signal copyRequested(string text)
+    signal contextMenuRequested(Item targetText, string selectedText, string linkUrl, string baseUrl, Item sourceItem, real x, real y)
+
+    function computeMaxImgWidth(containerWidth) {
+        let w = (containerWidth > 0) ? containerWidth : width;
+        let contentWidth = Math.min(maxReaderWidth, Math.max(0, w - Kirigami.Units.largeSpacing * 4));
+        let raw = Math.min(Math.floor(contentWidth), maxMediaWidth);
+        let bucket = Math.floor(raw / 64) * 64;
+        return Math.max(80, bucket > 0 ? bucket : raw);
+    }
+
+    function resetScroll() {
+        if (readerScroll.contentItem) {
+            readerScroll.contentItem.contentY = 0;
+        }
+    }
+
+    function scrollByPage(direction) {
+        let flick = readerScroll.contentItem;
+        if (!flick) return;
+        let dir = (direction === undefined || direction === null) ? 1 : direction;
+        if (dir > 0) {
+            let maxScroll = Math.max(0, flick.contentHeight - flick.height);
+            flick.contentY = Math.min(flick.contentY + flick.height * dir, maxScroll);
+        } else if (dir < 0) {
+            flick.contentY = Math.max(flick.contentY + flick.height * dir, 0);
+        }
+    }
+
+    property int debouncedMaxImgWidth: computeMaxImgWidth(availableWidth > 0 ? availableWidth : width)
+    readonly property var readerDoc: parseDocFunc
+        ? parseDocFunc(articleId, articleContent, articleUrl, debouncedMaxImgWidth)
+        : ({ blocks: [], gallery: [] })
+
+    Timer {
+        id: readerImgWidthDebounceTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            readerScroll.debouncedMaxImgWidth = readerScroll.computeMaxImgWidth(
+                readerScroll.availableWidth > 0 ? readerScroll.availableWidth : readerScroll.width);
+        }
+    }
+
+    onWidthChanged: readerImgWidthDebounceTimer.restart()
+    onAvailableWidthChanged: readerImgWidthDebounceTimer.restart()
+
+    ColumnLayout {
+        width: readerScroll.availableWidth
+        spacing: Kirigami.Units.largeSpacing
+
+        Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 0
+
+            Item { Layout.fillWidth: true; Layout.minimumWidth: Kirigami.Units.largeSpacing * 2 }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.maximumWidth: readerScroll.maxReaderWidth
+                spacing: Kirigami.Units.largeSpacing
+
+                ReaderText {
+                    id: blockTitleText
+                    text: readerScroll.articleTitle
+                    font: settings.articleViewTitleFont
+                    themedTextColor: readerScroll.themedTextColor
+                    onLinkHoverChanged: (url) => readerScroll.linkHoverChanged(url, blockTitleText.baseUrl)
+                    onContextMenuRequested: (selectedText, linkUrl, x, y) => {
+                        readerScroll.contextMenuRequested(blockTitleText, selectedText, linkUrl, readerScroll.articleUrl, blockTitleText, x, y);
+                    }
+                }
+
+                ReaderText {
+                    id: blockMetaText
+                    text: readerScroll.articleMetadata
+                    font: settings.articleViewInfoFont
+                    opacity: 0.7
+                    themedTextColor: readerScroll.themedTextColor
+                    onLinkHoverChanged: (url) => readerScroll.linkHoverChanged(url, blockMetaText.baseUrl)
+                    onContextMenuRequested: (selectedText, linkUrl, x, y) => {
+                        readerScroll.contextMenuRequested(blockMetaText, selectedText, linkUrl, readerScroll.articleUrl, blockMetaText, x, y);
+                    }
+                }
+
+                Kirigami.Separator { Layout.fillWidth: true }
+
+                ReaderBlockList {
+                    id: blockBodyList
+                    Layout.fillWidth: true
+                    blocks: (readerScroll.readerDoc && readerScroll.readerDoc.blocks) ? readerScroll.readerDoc.blocks : []
+                    articleUrl: readerScroll.articleUrl
+                    textFont: settings.articleViewTextFont
+                    themedTextColor: readerScroll.themedTextColor
+                    themedBgColor: readerScroll.themedBgColor
+                    themedHighlightColor: readerScroll.themedHighlightColor
+                    isDarkTheme: readerScroll.isDarkTheme
+                    maxMediaWidth: readerScroll.debouncedMaxImgWidth
+                    onLinkActivated: (link) => readerScroll.linkActivated(link, readerScroll.articleUrl, readerScroll.readerDoc.gallery)
+                    onLinkHoverChanged: (url) => readerScroll.linkHoverChanged(url, readerScroll.articleUrl)
+                    onImageClicked: (src) => readerScroll.imageClicked(src, readerScroll.readerDoc.gallery)
+                    onVideoClicked: (videoInfo) => readerScroll.videoClicked(videoInfo)
+                    onCopyRequested: (text) => readerScroll.copyRequested(text)
+                    onContextMenuRequested: (targetText, selectedText, linkUrl, x, y) => {
+                        readerScroll.contextMenuRequested(targetText, selectedText, linkUrl, readerScroll.articleUrl, blockBodyList, x, y);
+                    }
+                }
+            }
+
+            Item { Layout.fillWidth: true; Layout.minimumWidth: Kirigami.Units.largeSpacing * 2 }
+        }
+
+        Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing * 4 }
+    }
+
+    Component.onCompleted: resetScroll()
+}
