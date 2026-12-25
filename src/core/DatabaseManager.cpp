@@ -295,7 +295,7 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
             "content TEXT, "
             "url TEXT, "
             "published_at TEXT, "
-            "status TEXT, "
+            "status INTEGER NOT NULL DEFAULT 0, "
             "starred BOOLEAN, "
             "FOREIGN KEY(feed_id) REFERENCES feeds(id)"
             ")"))) {
@@ -420,6 +420,80 @@ bool DatabaseManager::initWithPath(const QString &dbPath)
         if (v4Ok) {
             if (!db.commit()) {
                 qCWarning(KIRIFLUX_DB) << "Failed to commit schema v4 migration:" << db.lastError().text();
+                return false;
+            }
+        } else {
+            db.rollback();
+            return false;
+        }
+    }
+
+    if (schemaVersion < 5) {
+        if (!db.transaction()) {
+            qCWarning(KIRIFLUX_DB) << "Failed to start schema v5 migration transaction:" << db.lastError().text();
+            return false;
+        }
+        bool v5Ok = true;
+        bool statusIsInteger = false;
+        {
+            QSqlQuery infoQuery(db);
+            if (!infoQuery.exec(QStringLiteral("PRAGMA table_info(articles)"))) {
+                qCWarning(KIRIFLUX_DB) << "Failed to inspect articles table for schema v5 migration:" << infoQuery.lastError().text();
+                v5Ok = false;
+            } else {
+                while (infoQuery.next()) {
+                    if (infoQuery.value(1).toString() == QLatin1String("status")) {
+                        statusIsInteger = (infoQuery.value(2).toString().trimmed().toUpper() == QLatin1String("INTEGER"));
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (v5Ok && !statusIsInteger) {
+            if (!query.exec(QStringLiteral(
+                    "CREATE TABLE articles_v5 ("
+                    "id INTEGER PRIMARY KEY, "
+                    "feed_id INTEGER, "
+                    "title TEXT, "
+                    "author TEXT, "
+                    "content TEXT, "
+                    "url TEXT, "
+                    "published_at TEXT, "
+                    "status INTEGER NOT NULL DEFAULT 0, "
+                    "starred BOOLEAN, "
+                    "FOREIGN KEY(feed_id) REFERENCES feeds(id)"
+                    ")"))) {
+                qCWarning(KIRIFLUX_DB) << "Failed to create articles_v5 table:" << query.lastError().text();
+                v5Ok = false;
+            }
+            if (v5Ok && !query.exec(QStringLiteral(
+                    "INSERT INTO articles_v5 (id, feed_id, title, author, content, url, published_at, status, starred) "
+                    "SELECT id, feed_id, title, author, content, url, published_at, "
+                    "CASE WHEN status IN ('read', '1', 1) THEN 1 "
+                    "WHEN status IN ('removed', '2', 2) THEN 2 "
+                    "ELSE 0 END, "
+                    "starred FROM articles"))) {
+                qCWarning(KIRIFLUX_DB) << "Failed to migrate rows into articles_v5:" << query.lastError().text();
+                v5Ok = false;
+            }
+            if (v5Ok && !query.exec(QStringLiteral("DROP TABLE articles"))) {
+                qCWarning(KIRIFLUX_DB) << "Failed to drop legacy articles table:" << query.lastError().text();
+                v5Ok = false;
+            }
+            if (v5Ok && !query.exec(QStringLiteral("ALTER TABLE articles_v5 RENAME TO articles"))) {
+                qCWarning(KIRIFLUX_DB) << "Failed to rename articles_v5 to articles:" << query.lastError().text();
+                v5Ok = false;
+            }
+        }
+
+        if (v5Ok && !query.exec(QStringLiteral("PRAGMA user_version = 5"))) {
+            qCWarning(KIRIFLUX_DB) << "Failed to set PRAGMA user_version = 5:" << query.lastError().text();
+            v5Ok = false;
+        }
+        if (v5Ok) {
+            if (!db.commit()) {
+                qCWarning(KIRIFLUX_DB) << "Failed to commit schema v5 migration:" << db.lastError().text();
                 return false;
             }
         } else {
@@ -792,7 +866,7 @@ bool DatabaseManager::saveArticles(const QList<Article>& articles, bool skipNewR
         "OR articles.url IS NOT excluded.url "
         "OR articles.published_at IS NOT excluded.published_at "
         "OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'status') "
-        "    AND (articles.status IS NULL OR CAST(articles.status AS INTEGER) != CAST(excluded.status AS INTEGER))) "
+        "    AND (articles.status IS NULL OR articles.status != excluded.status)) "
         "OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'starred') "
         "    AND (articles.starred IS NULL OR CAST(articles.starred AS INTEGER) != CAST(excluded.starred AS INTEGER)))"));
 
@@ -824,7 +898,7 @@ bool DatabaseManager::saveArticles(const QList<Article>& articles, bool skipNewR
         "    OR url IS NOT ? "
         "    OR published_at IS NOT ? "
         "    OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'status') "
-        "        AND (status IS NULL OR CAST(status AS INTEGER) != ?)) "
+        "        AND (status IS NULL OR status != ?)) "
         "    OR (NOT EXISTS (SELECT 1 FROM pending_actions WHERE entry_id = articles.id AND field = 'starred') "
         "        AND (starred IS NULL OR CAST(starred AS INTEGER) != ?))"
         ")"));
@@ -917,15 +991,7 @@ static Article articleFromQuery(const QSqlQuery& query)
     a.url = query.value(5).toString();
     a.publishedAt = QDateTime::fromString(query.value(6).toString(), Qt::ISODate);
     
-    const QVariant statusVar = query.value(7);
-    if (statusVar.typeId() == QMetaType::Int || statusVar.typeId() == QMetaType::LongLong) {
-        a.status = static_cast<ArticleStatus>(statusVar.toInt());
-    } else {
-        const QString statusStr = statusVar.toString().toLower();
-        if (statusStr == QLatin1String("read") || statusStr == QLatin1String("1")) a.status = ArticleStatus::Read;
-        else if (statusStr == QLatin1String("removed") || statusStr == QLatin1String("2")) a.status = ArticleStatus::Removed;
-        else a.status = ArticleStatus::Unread;
-    }
+    a.status = static_cast<ArticleStatus>(query.value(7).toInt());
     
     a.starred = query.value(8).toBool();
     a.feedTitle = query.value(9).toString();
@@ -1132,7 +1198,7 @@ bool DatabaseManager::reconcileUnreadIds(const QSet<qint64>& serverUnreadIds, qi
     const bool allOk = batchUpdateArticlesIn(
         db,
         QStringLiteral("status = ?"),
-        QStringLiteral("AND CAST(status AS INTEGER) != ?"),
+        QStringLiteral("AND status != ?"),
         {readInt},
         {readInt},
         toMarkRead,

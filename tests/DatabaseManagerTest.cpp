@@ -15,6 +15,7 @@ private slots:
     void cleanupTestCase();
     void testInit();
     void testV2ToV3Migration();
+    void testV4ToV5Migration();
     void testSyncState();
     void testCategories();
     void testFeeds();
@@ -68,7 +69,7 @@ void DatabaseManagerTest::testInit()
     QSqlQuery query(db);
     QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
     QVERIFY(query.next());
-    QCOMPARE(query.value(0).toInt(), 4);
+    QCOMPARE(query.value(0).toInt(), 5);
 
     QVERIFY(query.exec(QStringLiteral(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sync_state', 'pending_actions', 'articles_fts')")));
@@ -117,7 +118,7 @@ void DatabaseManagerTest::testV2ToV3Migration()
     QSqlQuery query(QSqlDatabase::database(QStringLiteral("kiriflux_main")));
     QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
     QVERIFY(query.next());
-    QCOMPARE(query.value(0).toInt(), 4);
+    QCOMPARE(query.value(0).toInt(), 5);
 
     // Existing data preserved
     QCOMPARE(DatabaseManager::instance().getCategoryTitle(1), QStringLiteral("LegacyCat"));
@@ -135,6 +136,88 @@ void DatabaseManagerTest::testV2ToV3Migration()
     // New tables usable immediately
     DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QStringLiteral("12345"));
     QCOMPARE(DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")), QStringLiteral("12345"));
+}
+
+void DatabaseManagerTest::testV4ToV5Migration()
+{
+    const QString v4Path = m_tempDir.filePath(QStringLiteral("kiriflux_v4_migration_test.db"));
+    QFile::remove(v4Path);
+
+    auto restoreMain = qScopeGuard([this]() {
+        DatabaseManager::instance().initWithPath(m_mainDbPath);
+        DatabaseManager::instance().clearAllData();
+    });
+
+    {
+        QSqlDatabase v4Db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("seed_v4"));
+        v4Db.setDatabaseName(v4Path);
+        QVERIFY(v4Db.open());
+        QSqlQuery q(v4Db);
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE feeds (id INTEGER PRIMARY KEY, title TEXT, site_url TEXT, feed_url TEXT, "
+            "category_id INTEGER, icon_id INTEGER DEFAULT 0, icon_data TEXT DEFAULT '')")));
+        QVERIFY(q.exec(QStringLiteral("CREATE TABLE categories (id INTEGER PRIMARY KEY, title TEXT)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE articles (id INTEGER PRIMARY KEY, feed_id INTEGER, title TEXT, author TEXT, "
+            "content TEXT, url TEXT, published_at TEXT, status TEXT, starred BOOLEAN, "
+            "FOREIGN KEY(feed_id) REFERENCES feeds(id))")));
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE TABLE pending_actions (entry_id INTEGER NOT NULL, field TEXT NOT NULL, "
+            "desired_value TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, "
+            "PRIMARY KEY (entry_id, field))")));
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE VIRTUAL TABLE articles_fts USING fts5(title, author, content, "
+            "tokenize='unicode61 remove_diacritics 2')")));
+        QVERIFY(q.exec(QStringLiteral("INSERT INTO categories (id, title) VALUES (1, 'CatV4')")));
+        QVERIFY(q.exec(QStringLiteral("INSERT INTO feeds (id, title, category_id) VALUES (10, 'FeedV4', 1)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO articles (id, feed_id, title, author, content, url, published_at, status, starred) VALUES "
+            "(1, 10, 'Zero', 'A', '<p>zero</p>', '', '2026-04-01T10:00:00Z', '0', 0), "
+            "(2, 10, 'One', 'A', '<p>one</p>', '', '2026-04-01T11:00:00Z', '1', 0), "
+            "(3, 10, 'UnreadWord', 'A', '<p>unread word</p>', '', '2026-04-01T12:00:00Z', 'unread', 0), "
+            "(4, 10, 'ReadWord', 'A', '<p>read word</p>', '', '2026-04-01T13:00:00Z', 'read', 1), "
+            "(5, 10, 'RemovedWord', 'A', '<p>removed word</p>', '', '2026-04-01T14:00:00Z', 'removed', 0)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO articles_fts (rowid, title, author, content) VALUES (4, 'ReadWord', 'A', 'migrated fts token')")));
+        QVERIFY(q.exec(QStringLiteral("PRAGMA user_version = 4")));
+        v4Db.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("seed_v4"));
+
+    QVERIFY(DatabaseManager::instance().initWithPath(v4Path));
+
+    QSqlDatabase db = QSqlDatabase::database(QStringLiteral("kiriflux_main"));
+    QSqlQuery query(db);
+    QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 5);
+
+    QString statusColType;
+    QVERIFY(query.exec(QStringLiteral("PRAGMA table_info(articles)")));
+    while (query.next()) {
+        if (query.value(1).toString() == QLatin1String("status")) {
+            statusColType = query.value(2).toString().toUpper();
+            break;
+        }
+    }
+    QCOMPARE(statusColType, QStringLiteral("INTEGER"));
+
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Read);
+    QVERIFY(DatabaseManager::instance().getArticleById(4)->starred);
+    QCOMPARE(DatabaseManager::instance().getArticleById(5)->status, ArticleStatus::Removed);
+
+    // FTS5 table preserved
+    QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All, false, QStringLiteral("migrated fts")), 1);
+
+    // Composite status index recreated on renamed table
+    QVERIFY(query.exec(QStringLiteral(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_articles_status_pub_id'")));
+    QVERIFY(query.next());
 }
 
 void DatabaseManagerTest::testSyncState()
