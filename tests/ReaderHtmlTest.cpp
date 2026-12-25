@@ -99,6 +99,7 @@ private slots:
             QStringLiteral("isKnownVideoEmbedUrl"),
             QStringLiteral("extractHostname"),
             QStringLiteral("decodeHtmlEntities"),
+            QStringLiteral("cleanReaderHtml"),
             QStringLiteral("extractArticleImages"),
             QStringLiteral("resolveDisplayHoverUrl"),
             QStringLiteral("styleReaderRichElements"),
@@ -388,6 +389,99 @@ private slots:
         const QString out = callJs(QStringLiteral("formatReaderHtml"),
                                    {input, QStringLiteral("https://example.com/"), 600, opts}).toString();
         QCOMPARE(out, QStringLiteral("<p>First</p><p>Second</p>"));
+    }
+
+    // 9. cleanReaderHtml drops >=3 consecutive external ad/social-icon linked images while keeping legitimate media
+    void testCleanReaderHtmlExternalImageRuns()
+    {
+        const QString base = QStringLiteral("https://example.com/2026/12/post/");
+        const QJSValue opts = makeOptions(false, 720, QString(), QStringLiteral("<p>Empty!</p>"));
+
+        // 1) Ad carousel run (>=3 external <a><img></a> separated by <p></p> / <br>) stripped in both formatReaderHtml and extractArticleImages
+        const QString adCarouselHtml = QStringLiteral(
+            "<p>Intro paragraph</p>"
+            "<p><img src=\"https://example.com/hero.jpg\" width=\"600\" height=\"400\" alt=\"Hero\"></p>"
+            "<p><a href=\"https://sponsor1.example.org/deal\"><img src=\"https://i0.wp.com/example.com/ad1.jpg\" alt=\"Ad 1\"></a></p>"
+            "<p></p><br/>"
+            "<p><a href=\"https://sponsor2.example.net/\"><img src=\"https://i0.wp.com/example.com/ad2.jpg\" alt=\"Ad 2\"></a></p>"
+            "<p>&nbsp;</p>"
+            "<p><a href=\"https://sponsor3.example.io/shop\"><img src=\"https://i0.wp.com/example.com/ad3.jpg\" alt=\"Ad 3\"></a></p>"
+            "<p>Outro paragraph</p>");
+        const QString formattedAds = callJs(QStringLiteral("formatReaderHtml"), {adCarouselHtml, base, 600, opts}).toString();
+        QVERIFY(formattedAds.contains(QStringLiteral("Intro paragraph")));
+        QVERIFY(formattedAds.contains(QStringLiteral("Outro paragraph")));
+        QVERIFY(formattedAds.contains(QStringLiteral("hero.jpg")));
+        QVERIFY(!formattedAds.contains(QStringLiteral("ad1.jpg")));
+        QVERIFY(!formattedAds.contains(QStringLiteral("ad2.jpg")));
+        QVERIFY(!formattedAds.contains(QStringLiteral("ad3.jpg")));
+
+        const QJSValue gallery = callJs(QStringLiteral("extractArticleImages"), {adCarouselHtml, base});
+        QCOMPARE(gallery.property(QStringLiteral("length")).toInt(), 1);
+        QCOMPARE(gallery.property(0).property(QStringLiteral("src")).toString(),
+                 QStringLiteral("https://example.com/hero.jpg"));
+
+        // 2) Social-share icon run (5 external SVG links) stripped
+        const QString socialHtml = QStringLiteral(
+            "<p>Body</p>"
+            "<a href=\"https://bsky.app/intent/compose?text=hi\"><img src=\"https://example.com/icons/bsky.svg\"></a> "
+            "<a href=\"https://mastodon.social/share?text=hi\"><img src=\"https://example.com/icons/mastodon.svg\"></a> "
+            "<a href=\"https://reddit.com/submit?url=hi\"><img src=\"https://example.com/icons/reddit.svg\"></a> "
+            "<a href=\"https://facebook.com/sharer.php?u=hi\"><img src=\"https://example.com/icons/fb.svg\"></a> "
+            "<a href=\"https://t.me/share/url?url=hi\"><img src=\"https://example.com/icons/tg.svg\"></a>");
+        const QString formattedSocial = callJs(QStringLiteral("formatReaderHtml"), {socialHtml, base, 600, opts}).toString();
+        QVERIFY(formattedSocial.contains(QStringLiteral("Body")));
+        QVERIFY(!formattedSocial.contains(QStringLiteral("bsky.svg")));
+        QVERIFY(!formattedSocial.contains(QStringLiteral("tg.svg")));
+
+        // 3) YouTube thumbnail roundup (3 consecutive links) preserved and promoted to 3 video cards
+        const QString ytRoundup = QStringLiteral(
+            "<a href=\"https://www.youtube.com/watch?v=vidOne11111\"><img src=\"https://i.ytimg.com/vi/vidOne11111/hqdefault.jpg\"></a>"
+            "<a href=\"https://www.youtube.com/watch?v=vidTwo22222\"><img src=\"https://i.ytimg.com/vi/vidTwo22222/hqdefault.jpg\"></a>"
+            "<a href=\"https://www.youtube.com/watch?v=vidThr33333\"><img src=\"https://i.ytimg.com/vi/vidThr33333/hqdefault.jpg\"></a>");
+        const QString formattedYt = callJs(QStringLiteral("formatReaderHtml"), {ytRoundup, base, 600, opts}).toString();
+        // Each video card emits 2 kiriflux-video: links (thumbnail + label)
+        QCOMPARE(formattedYt.count(QStringLiteral("kiriflux-video:")), 6);
+        QVERIFY(formattedYt.contains(QStringLiteral("vidOne11111")));
+        QVERIFY(formattedYt.contains(QStringLiteral("vidTwo22222")));
+        QVERIFY(formattedYt.contains(QStringLiteral("vidThr33333")));
+
+        // 4) Lightbox image links (href == src, normalized across http/https & trailing slash) preserved
+        const QString lightboxHtml = QStringLiteral(
+            "<a href=\"http://cdn.other.net/p1.jpg/\"><img src=\"https://cdn.other.net/p1.jpg\"></a>"
+            "<a href=\"https://cdn.other.net/p2.jpg\"><img src=\"https://cdn.other.net/p2.jpg\"></a>"
+            "<a href=\"https://cdn.other.net/p3.jpg\"><img src=\"https://cdn.other.net/p3.jpg\"></a>");
+        const QString formattedLb = callJs(QStringLiteral("formatReaderHtml"), {lightboxHtml, base, 600, opts}).toString();
+        QVERIFY(formattedLb.contains(QStringLiteral("p1.jpg")));
+        QVERIFY(formattedLb.contains(QStringLiteral("p2.jpg")));
+        QVERIFY(formattedLb.contains(QStringLiteral("p3.jpg")));
+        QCOMPARE(callJs(QStringLiteral("extractArticleImages"), {lightboxHtml, base})
+                     .property(QStringLiteral("length")).toInt(), 3);
+
+        // 5) Same-host / subdomain links preserved
+        const QString sameHostHtml = QStringLiteral(
+            "<a href=\"https://shop.example.com/item1\"><img src=\"https://cdn.example.com/i1.jpg\"></a>"
+            "<a href=\"https://shop.example.com/item2\"><img src=\"https://cdn.example.com/i2.jpg\"></a>"
+            "<a href=\"https://example.com/item3\"><img src=\"https://cdn.example.com/i3.jpg\"></a>");
+        const QString formattedSame = callJs(QStringLiteral("formatReaderHtml"), {sameHostHtml, base, 600, opts}).toString();
+        QVERIFY(formattedSame.contains(QStringLiteral("i1.jpg")));
+        QVERIFY(formattedSame.contains(QStringLiteral("i2.jpg")));
+        QVERIFY(formattedSame.contains(QStringLiteral("i3.jpg")));
+
+        // 6) Short external run (2 images) preserved
+        const QString shortRunHtml = QStringLiteral(
+            "<a href=\"https://ext1.org/a\"><img src=\"https://example.com/s1.jpg\"></a>"
+            "<a href=\"https://ext2.org/b\"><img src=\"https://example.com/s2.jpg\"></a>");
+        const QString formattedShort = callJs(QStringLiteral("formatReaderHtml"), {shortRunHtml, base, 600, opts}).toString();
+        QVERIFY(formattedShort.contains(QStringLiteral("s1.jpg")));
+        QVERIFY(formattedShort.contains(QStringLiteral("s2.jpg")));
+
+        // All-ad HTML falls back to emptyPlaceholder
+        const QString onlyAdsHtml = QStringLiteral(
+            "<p><a href=\"https://a1.org/\"><img src=\"https://example.com/a1.jpg\"></a></p>"
+            "<p><a href=\"https://a2.org/\"><img src=\"https://example.com/a2.jpg\"></a></p>"
+            "<p><a href=\"https://a3.org/\"><img src=\"https://example.com/a3.jpg\"></a></p>");
+        QCOMPARE(callJs(QStringLiteral("formatReaderHtml"), {onlyAdsHtml, base, 600, opts}).toString(),
+                 QStringLiteral("<p>Empty!</p>"));
     }
 };
 

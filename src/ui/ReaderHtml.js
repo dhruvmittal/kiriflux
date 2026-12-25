@@ -151,14 +151,86 @@ function decodeHtmlEntities(str) {
         .replace(/&#(\d+);/g, function(_, dec) { return String.fromCodePoint(parseInt(dec, 10)); });
 }
 
+function cleanReaderHtml(html, baseUrl) {
+    if (!html) return "";
+    let emptyParaRe = /<p\b[^>]*>\s*(?:&nbsp;|&#160;|&#xA0;|\u00a0|<br\s*\/?>|\s)*<\/p>/gi;
+    let out = String(html).replace(emptyParaRe, "");
+    let effBaseUrl = (baseUrl !== undefined && baseUrl !== null) ? String(baseUrl) : "";
+    let articleHost = extractHostname(effBaseUrl).toLowerCase();
+    if (!articleHost) return out;
+
+    let isSameOrSubdomain = function(a, b) {
+        return a === b || a.endsWith("." + b) || b.endsWith("." + a);
+    };
+    let normalizeComparableUrl = function(u) {
+        return String(u || "")
+            .replace(/^(https?):\/\/([^\/?#]+)/i, function(_, _scheme, host) {
+                return "https://" + host.toLowerCase();
+            })
+            .replace(/\/+$/, "");
+    };
+
+    let re = /<a\b([^>]*)>\s*<img\b([^>]*)>\s*<\/a>/gi;
+    let gapRe = /^(?:\s|<br\s*\/?>|&nbsp;|&#160;|&#xA0;|\u00a0|<\/?(?:p|div|center|span)\b[^>]*>)*$/i;
+    let removals = [];
+    let run = [];
+    let flushRun = function() {
+        if (run.length >= 3) {
+            for (let i = 0; i < run.length; ++i) {
+                removals.push(run[i]);
+            }
+        }
+        run = [];
+    };
+
+    let m;
+    while ((m = re.exec(out)) !== null) {
+        let rawHref = extractAttr(m[1], "href");
+        let rawSrc = extractAttr(m[2], "src");
+        let resolvedHref = rawHref ? resolveImageUrl(rawHref, effBaseUrl) : "";
+        let resolvedSrc = rawSrc ? resolveImageUrl(rawSrc, effBaseUrl) : "";
+        let hrefHost = resolvedHref ? extractHostname(resolvedHref).toLowerCase() : "";
+
+        let isSuspect = /^https?:\/\//i.test(resolvedHref)
+            && hrefHost !== ""
+            && !isSameOrSubdomain(hrefHost, articleHost)
+            && (!resolvedSrc || normalizeComparableUrl(resolvedHref) !== normalizeComparableUrl(resolvedSrc))
+            && !extractYouTubeInfo(resolvedHref);
+
+        if (isSuspect) {
+            if (run.length > 0 && !gapRe.test(out.slice(run[run.length - 1].end, m.index))) {
+                flushRun();
+            }
+            run.push({ start: m.index, end: re.lastIndex });
+        } else {
+            flushRun();
+        }
+    }
+    flushRun();
+
+    if (removals.length > 0) {
+        let rebuilt = "";
+        let cursor = 0;
+        for (let i = 0; i < removals.length; ++i) {
+            rebuilt += out.slice(cursor, removals[i].start);
+            cursor = removals[i].end;
+        }
+        rebuilt += out.slice(cursor);
+        out = rebuilt.replace(emptyParaRe, "");
+    }
+
+    return out;
+}
+
 function extractArticleImages(html, baseUrl) {
     if (!html) return [];
     let effBaseUrl = (baseUrl !== undefined && baseUrl !== null) ? String(baseUrl) : "";
+    let cleaned = cleanReaderHtml(html, effBaseUrl);
     let seen = {};
     let results = [];
     let re = /<img([^>]*)>/gi;
     let m;
-    while ((m = re.exec(html)) !== null) {
+    while ((m = re.exec(cleaned)) !== null) {
         let attrs = m[1] || "";
         let rawSrc = extractAttr(attrs, "src");
         if (!rawSrc) continue;
@@ -306,9 +378,10 @@ function formatReaderHtml(html, baseUrl, maxImgWidth, options) {
         return token;
     };
 
-    // Pass 0 (pre-wrapper): Collapse empty spacer paragraphs and style article tables, <pre>, inline <code>, and <blockquote>
-    let collapsed = html.replace(/<p\b[^>]*>\s*(?:&nbsp;|&#160;|&#xA0;|\u00a0|<br\s*\/?>|\s)*<\/p>/gi, "");
-    let result = styleReaderRichElements(collapsed, opts);
+    // Pass 0 (pre-wrapper): Collapse empty spacer paragraphs, drop stacked external ad/icon runs, and style article tables, <pre>, inline <code>, and <blockquote>
+    let cleaned = cleanReaderHtml(html, effBaseUrl);
+    if (!cleaned.trim()) return emptyPlaceholder;
+    let result = styleReaderRichElements(cleaned, opts);
 
     // Pass 1 (pre-<img>): Promote linked YouTube thumbnails (<a href="...youtube..."><img ...></a>)
     result = result.replace(/<a([^>]*)>\s*<img([^>]*)>\s*<\/a>/gi, function(match, aAttrs, imgAttrs) {
