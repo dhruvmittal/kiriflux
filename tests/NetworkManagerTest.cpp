@@ -75,8 +75,10 @@ private slots:
     void testClearCache() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        int hits = 0;
         connect(&server, &QTcpServer::newConnection, this, [&]() {
             while (QTcpSocket* sock = server.nextPendingConnection()) {
+                hits++;
                 sock->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=3600\r\nConnection: close\r\n\r\nok");
                 sock->flush();
                 sock->disconnectFromHost();
@@ -88,6 +90,13 @@ private slots:
         const QUrl url(QStringLiteral("http://127.0.0.1:%1/cached.png").arg(server.serverPort()));
         nm.prefetchUrl(url);
         QTRY_VERIFY_WITH_TIMEOUT(nm.activePrefetchCount() == 0 && nm.cache()->metaData(url).isValid(), 5000);
+        QCOMPARE(hits, 1);
+
+        // Already-cached URL must be skipped without hitting the server again
+        nm.prefetchUrl(url);
+        QTest::qWait(50);
+        QCOMPARE(nm.activePrefetchCount(), 0);
+        QCOMPARE(hits, 1);
 
         nm.clearCache();
         QVERIFY(!nm.cache()->metaData(url).isValid());

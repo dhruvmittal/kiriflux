@@ -135,5 +135,6 @@ private:
 
     QList<qint64> m_pendingIconFeedIds;
     QSet<qint64> m_inFlightIconFeedIds;
+    QSet<qint64> m_failedIconFeedIds;
     QString m_lastErrorMessage;
 };

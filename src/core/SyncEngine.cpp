@@ -6,9 +6,11 @@
 #include "kiriflux.h"
 #include <QDateTime>
 #include <QLocale>
+#include <QNetworkInformation>
 #include <QRegularExpression>
 #include <QUrlQuery>
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 namespace {
@@ -105,9 +107,19 @@ SyncEngine::SyncEngine(QObject *parent)
     m_errorThrottleTimer->setSingleShot(true);
     m_errorThrottleTimer->setInterval(5000);
 
+    QNetworkInformation::loadDefaultBackend();
+    m_syncTimer->setTimerType(Qt::VeryCoarseTimer);
     connect(m_syncTimer, &QTimer::timeout, this, [this]() {
         if (m_isSyncing) {
             return;
+        }
+        if (auto *ni = QNetworkInformation::instance()) {
+            const auto reach = ni->reachability();
+            if (reach != QNetworkInformation::Reachability::Online
+                && reach != QNetworkInformation::Reachability::Unknown) {
+                qCDebug(KIRIFLUX_SYNC) << "Skipping interval sync while offline.";
+                return;
+            }
         }
         m_isManualSync = false;
         m_isStartupSync = false;
@@ -212,6 +224,7 @@ void SyncEngine::forceSync()
     if (m_isSyncing) {
         return;
     }
+    m_failedIconFeedIds.clear();
     m_isManualSync = true;
     m_isStartupSync = false;
     performSync();
@@ -321,6 +334,7 @@ void SyncEngine::resetAndResync()
     ++m_contentGen;
     m_inFlightContentIds.clear();
     m_autoFetchAttemptedIds.clear();
+    m_failedIconFeedIds.clear();
     abortReplies(m_contentReplies);
 
     const QString apiUrl = Settings::self()->apiUrl();
@@ -654,13 +668,26 @@ void SyncEngine::handlePushError(const ApiError& err, bool isSyncPhase, bool tre
 
 void SyncEngine::fetchCategoriesAndFeeds(quint64 syncGen, const QString& apiUrl, const QString& apiKey, std::function<void(const QList<Category>&, const QList<Feed>&)> onSuccess)
 {
+    struct FetchState {
+        QList<Category> categories;
+        QList<Feed> feeds;
+        bool catsDone = false;
+        bool feedsDone = false;
+        bool failed = false;
+        std::function<void(const QList<Category>&, const QList<Feed>&)> onSuccess;
+    };
+
+    auto state = std::make_shared<FetchState>();
+    state->onSuccess = std::move(onSuccess);
+
     const QPointer<QNetworkReply> catReply = m_client->fetchCategories(
         apiUrl, apiKey, this,
-        [this, syncGen, apiUrl, apiKey, onSuccess = std::move(onSuccess)](const QList<Category>& categories, qint64 serverEpoch, const std::optional<ApiError>& err) mutable {
-            if (syncGen != m_syncGen) {
+        [this, syncGen, state](const QList<Category>& categories, qint64 serverEpoch, const std::optional<ApiError>& err) {
+            if (syncGen != m_syncGen || state->failed) {
                 return;
             }
             if (err) {
+                state->failed = true;
                 finishSyncError(*err);
                 return;
             }
@@ -669,21 +696,37 @@ void SyncEngine::fetchCategoriesAndFeeds(quint64 syncGen, const QString& apiUrl,
                 m_syncStartServerEpoch = (serverEpoch > 0) ? serverEpoch : QDateTime::currentSecsSinceEpoch();
             }
 
-            const QPointer<QNetworkReply> feedsReply = m_client->fetchFeeds(
-                apiUrl, apiKey, this,
-                [this, syncGen, categories, onSuccess = std::move(onSuccess)](const QList<Feed>& feeds, qint64 /*serverEpoch*/, const std::optional<ApiError>& feedErr) {
-                    if (syncGen != m_syncGen) {
-                        return;
-                    }
-                    if (feedErr) {
-                        finishSyncError(*feedErr);
-                        return;
-                    }
-                    onSuccess(categories, feeds);
-                });
-            trackReply(m_syncReplies, feedsReply);
+            state->categories = categories;
+            state->catsDone = true;
+            if (state->feedsDone && state->onSuccess) {
+                state->onSuccess(state->categories, state->feeds);
+            }
         });
     trackReply(m_syncReplies, catReply);
+
+    const QPointer<QNetworkReply> feedsReply = m_client->fetchFeeds(
+        apiUrl, apiKey, this,
+        [this, syncGen, state](const QList<Feed>& feeds, qint64 serverEpoch, const std::optional<ApiError>& feedErr) {
+            if (syncGen != m_syncGen || state->failed) {
+                return;
+            }
+            if (feedErr) {
+                state->failed = true;
+                finishSyncError(*feedErr);
+                return;
+            }
+
+            if (m_syncStartServerEpoch == 0 && serverEpoch > 0) {
+                m_syncStartServerEpoch = serverEpoch;
+            }
+
+            state->feeds = feeds;
+            state->feedsDone = true;
+            if (state->catsDone && state->onSuccess) {
+                state->onSuccess(state->categories, state->feeds);
+            }
+        });
+    trackReply(m_syncReplies, feedsReply);
 }
 
 void SyncEngine::startPullPhase(quint64 syncGen)
@@ -1093,7 +1136,9 @@ void SyncEngine::completeSyncSuccess()
     }
 
     fetchMissingFeedIcons();
-    if (Settings::self()->preFetchImages() && Settings::self()->useReaderMode()) {
+    auto *ni = QNetworkInformation::instance();
+    const bool isMetered = (ni && ni->isMetered());
+    if (hadChanges && !isMetered && Settings::self()->preFetchImages() && Settings::self()->useReaderMode()) {
         const QList<Article> recentUnread = DatabaseManager::instance().getArticles(
             -1, -1, ArticleStatus::Unread, false, 20, 0);
         prefetchImages(recentUnread);
@@ -1104,11 +1149,11 @@ void SyncEngine::finishSyncError(const ApiError& error)
 {
     const bool suppressToast = (m_isStartupSync && error.isNetworkError);
 
+    abortReplies(m_syncReplies);
     m_isSyncing = false;
     m_isManualSync = false;
     m_isStartupSync = false;
     m_hasChanges = false;
-    m_syncReplies.clear();
 
     emit syncStatusChanged();
     emit syncFinished(false);
@@ -1154,7 +1199,9 @@ void SyncEngine::fetchMissingFeedIcons()
 {
     const QList<qint64> missingIds = DatabaseManager::instance().getFeedIdsMissingIcons();
     for (qint64 id : missingIds) {
-        if (!m_pendingIconFeedIds.contains(id) && !m_inFlightIconFeedIds.contains(id)) {
+        if (!m_pendingIconFeedIds.contains(id)
+            && !m_inFlightIconFeedIds.contains(id)
+            && !m_failedIconFeedIds.contains(id)) {
             m_pendingIconFeedIds.append(id);
         }
     }
@@ -1184,8 +1231,11 @@ void SyncEngine::processIconQueue()
                 }
                 m_inFlightIconFeedIds.remove(feedId);
                 if (!err && !iconData.isEmpty()) {
+                    m_failedIconFeedIds.remove(feedId);
                     DatabaseManager::instance().saveFeedIcon(feedId, iconData);
                     emit feedIconUpdated(feedId);
+                } else {
+                    m_failedIconFeedIds.insert(feedId);
                 }
                 processIconQueue();
             });
@@ -1237,6 +1287,9 @@ void SyncEngine::fetchFullContentIfAuto(qint64 entryId, qint64 feedId)
     }
     if (m_autoFetchAttemptedIds.contains(entryId) || m_inFlightContentIds.contains(entryId) || m_inFlightContentIds.size() >= 2) {
         return;
+    }
+    if (m_autoFetchAttemptedIds.size() >= 1000) {
+        m_autoFetchAttemptedIds.clear();
     }
     m_autoFetchAttemptedIds.insert(entryId);
     fetchFullContent(entryId);

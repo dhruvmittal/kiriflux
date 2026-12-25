@@ -226,6 +226,7 @@ private slots:
     void testFetchFullContentAutoAndDedup();
     void testForceSyncWaitsForInFlightPush();
     void testClientEdgeCases();
+    void testFailedIconBackoffAndNoOpPrefetch();
 };
 
 void BatchSyncTest::initTestCase()
@@ -1457,6 +1458,83 @@ void BatchSyncTest::testClientEdgeCases()
     heldGet({200, "[]"});
     QTRY_VERIFY_WITH_TIMEOUT(reply.isNull(), 3000);
     QVERIFY(!cbAfterDestroy);
+}
+
+void BatchSyncTest::testFailedIconBackoffAndNoOpPrefetch()
+{
+    LocalMinifluxStub stub;
+    QVERIFY(stub.start());
+
+    int iconCalls = 0;
+    int heroCalls = 0;
+    stub.handler = [&stub, &iconCalls, &heroCalls](const HttpRequest& req) -> HttpResponse {
+        if (req.path == "/v1/categories") return {200, R"([{"id":1,"title":"Tech"}])"};
+        if (req.path == "/v1/feeds") {
+            return {200, R"([{"id":10,"title":"Feed A","site_url":"https://a.example","feed_url":"https://a.example/rss","category":{"id":1},"icon":{"icon_id":9}}])"};
+        }
+        if (req.path == "/v1/feeds/10/icon") {
+            ++iconCalls;
+            return {404, "{}"};
+        }
+        if (req.path == "/hero-noop.png") {
+            ++heroCalls;
+            return {200, "ok", "image/png", "Cache-Control: no-store\r\n"};
+        }
+        if (req.path == "/v1/entries" && req.query.hasQueryItem("changed_after")) {
+            return {200, makeEntriesPageJson({}, 0)};
+        }
+        if (req.path == "/v1/feeds/counters") {
+            return {200, R"({"unreads":{"10":1}})"};
+        }
+        return {404, "{}"};
+    };
+
+    DatabaseManager::instance().saveCategories({{1, QStringLiteral("Tech"), 0}});
+    DatabaseManager::instance().saveFeeds({{10, QStringLiteral("Feed A"), QStringLiteral("https://a.example"), QStringLiteral("https://a.example/rss"), 1, 0, 9, false}});
+    Article a1 = makeLocalArticle(700, 10, ArticleStatus::Unread);
+    a1.content = QStringLiteral("<img src=\"/hero-noop.png\">");
+    a1.url = stub.baseUrl() + QStringLiteral("/articles/700");
+    DatabaseManager::instance().saveArticles({a1});
+    DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QStringLiteral("1000"));
+    DatabaseManager::instance().setSyncState(QStringLiteral("account_url"), stub.baseUrl());
+
+    Settings::self()->setApiUrl(stub.baseUrl());
+    Settings::self()->setPreFetchImages(true);
+    Settings::self()->setUseReaderMode(true);
+
+    SyncEngine engine;
+
+    // 1. Background (startup) no-op delta sync: icon fails once, image prefetch NOT triggered (hadChanges == false)
+    {
+        QSignalSpy spyFinished(&engine, &SyncEngine::syncFinished);
+        engine.startStartupSync();
+        QVERIFY(spyFinished.wait(3000));
+        QCOMPARE(spyFinished.at(0).at(0).toBool(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(iconCalls, 1, 2000);
+        QTest::qWait(80);
+        QCOMPARE(heroCalls, 0);
+    }
+
+    // 2. Second background sync must NOT retry failed icon
+    {
+        QSignalSpy spyFinished(&engine, &SyncEngine::syncFinished);
+        engine.startStartupSync();
+        QVERIFY(spyFinished.wait(3000));
+        QCOMPARE(spyFinished.at(0).at(0).toBool(), true);
+        QTest::qWait(80);
+        QCOMPARE(iconCalls, 1);
+    }
+
+    // 3. Manual forceSync clears failed-icon set and retries
+    {
+        QSignalSpy spyFinished(&engine, &SyncEngine::syncFinished);
+        engine.forceSync();
+        QVERIFY(spyFinished.wait(3000));
+        QCOMPARE(spyFinished.at(0).at(0).toBool(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(iconCalls, 2, 2000);
+    }
+
+    engine.shutdown();
 }
 
 QTEST_GUILESS_MAIN(BatchSyncTest)

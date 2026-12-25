@@ -61,6 +61,9 @@ void NetworkManager::prefetchUrl(const QUrl& url)
     if (m_prefetchQueue.contains(url) || m_inFlightPrefetches.contains(url)) {
         return;
     }
+    if (m_cache && m_cache->metaData(url).isValid()) {
+        return;
+    }
 
     m_prefetchQueue.append(url);
     processPrefetchQueue();
