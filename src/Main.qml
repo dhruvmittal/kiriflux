@@ -155,6 +155,7 @@ Kirigami.ApplicationWindow {
     pageStack.columnView.columnResizeMode: root.layoutMode === 1
         ? Kirigami.ColumnView.SingleColumn
         : Kirigami.ColumnView.FixedColumns
+    pageStack.columnView.columnWidth: App.settings ? App.settings.centerPaneWidth : 450
 
     // wideScreen controls back-button visibility and drawer modal default.
     wideScreen: layoutMode !== 1

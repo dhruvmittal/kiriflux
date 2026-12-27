@@ -112,7 +112,7 @@ Kirigami.Page {
 
     // In multi-column mode, give the PageRow a preferred column width.
     // In 1-pane (SingleColumn) mode, let the ColumnView fill all available space.
-    implicitWidth: (applicationWindow() && applicationWindow().layoutMode === 1) ? 0 : (App.settings ? App.settings.centerPaneWidth : 400)
+    implicitWidth: (App.settings && App.settings.layoutMode === 1) ? 0 : (App.settings ? App.settings.centerPaneWidth : 400)
     
     title: App.articleListModel.currentName
 
