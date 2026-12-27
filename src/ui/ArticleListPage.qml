@@ -505,4 +505,40 @@ Kirigami.Page {
             }
         }
     }
+
+    MouseArea {
+        id: centerResizeHandle
+        anchors {
+            top: parent.top
+            bottom: parent.bottom
+            right: parent.right
+        }
+        width: 6
+        z: 50
+        enabled: Boolean(applicationWindow()) && applicationWindow().layoutMode !== 1 && !(App.settings && App.settings.lockPaneWidths)
+        visible: enabled
+        hoverEnabled: true
+        cursorShape: Qt.SplitHCursor
+        preventStealing: true
+
+        property real startX: 0
+        property real startWidth: 0
+
+        QQC2.ToolTip.visible: centerResizeHandle.containsMouse || centerResizeHandle.pressed
+        QQC2.ToolTip.text: i18n("%1 px", Math.round(root.width))
+        QQC2.ToolTip.delay: centerResizeHandle.pressed ? 0 : 400
+
+        onPressed: (mouse) => {
+            startX = centerResizeHandle.mapToItem(null, mouse.x, 0).x;
+            startWidth = root.width;
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed || !App.settings) return;
+            const curX = centerResizeHandle.mapToItem(null, mouse.x, 0).x;
+            App.settings.centerPaneWidth = Math.round(Math.max(200, Math.min(1000, startWidth + (curX - startX))));
+        }
+        onReleased: {
+            if (App.settings) App.settings.save();
+        }
+    }
 }

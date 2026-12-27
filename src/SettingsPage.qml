@@ -419,6 +419,15 @@ QQC2.Dialog {
                             Layout.fillWidth: true
                             onValueModified: App.settings.centerPaneWidth = value
                         }
+
+                        SettingLabel { text: i18n("Pane Dividers") }
+                        QQC2.CheckBox {
+                            id: lockPaneWidthsCheck
+                            text: i18n("Lock pane widths (disable drag resizing)")
+                            checked: App.settings.lockPaneWidths
+                            Layout.fillWidth: true
+                            onToggled: App.settings.lockPaneWidths = checked
+                        }
                     }
                     Item { Layout.fillHeight: true }
                 }

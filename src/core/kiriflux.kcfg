@@ -77,6 +77,10 @@
       <min>200</min>
       <max>1000</max>
     </entry>
+    <entry name="LockPaneWidths" type="Bool">
+      <label>Lock pane widths and disable drag resizing</label>
+      <default>false</default>
+    </entry>
     <entry name="PreFetchImages" type="Bool">
       <label>Pre-fetch images of recent articles in the background</label>
       <default>true</default>
