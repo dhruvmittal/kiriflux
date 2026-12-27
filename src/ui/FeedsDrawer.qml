@@ -163,10 +163,6 @@ Kirigami.GlobalDrawer {
             property real startX: 0
             property real startWidth: 0
 
-            QQC2.ToolTip.visible: leftResizeHandle.containsMouse || leftResizeHandle.pressed
-            QQC2.ToolTip.text: i18n("%1 px", Math.round(root.width))
-            QQC2.ToolTip.delay: leftResizeHandle.pressed ? 0 : 400
-
             onPressed: (mouse) => {
                 startX = leftResizeHandle.mapToItem(null, mouse.x, 0).x;
                 startWidth = root.width;

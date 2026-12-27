@@ -630,10 +630,6 @@ Kirigami.Page {
         property real startX: 0
         property real startWidth: 0
 
-        QQC2.ToolTip.visible: centerResizeHandle.containsMouse || centerResizeHandle.pressed
-        QQC2.ToolTip.text: i18n("%1 px", Math.round(root.width))
-        QQC2.ToolTip.delay: centerResizeHandle.pressed ? 0 : 400
-
         onPressed: (mouse) => {
             startX = centerResizeHandle.mapToItem(null, mouse.x, 0).x;
             startWidth = root.width;
