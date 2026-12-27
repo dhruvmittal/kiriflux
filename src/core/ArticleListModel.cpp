@@ -114,6 +114,9 @@ ArticleListModel::ArticleListModel(SyncEngine *syncEngine, DatabaseManager *db, 
         m_filterMode = QStringLiteral("all");
     }
 
+    m_currentFeedId = Settings::self()->lastFeedId();
+    m_currentCategoryId = (m_currentFeedId != -1) ? -1 : Settings::self()->lastCategoryId();
+
     connect(Settings::self(), &Settings::ContinuousFlowScopesChanged,
             this, &ArticleListModel::continuousFlowChanged);
     connect(Settings::self(), &Settings::AutoFullContentFeedsChanged,
@@ -168,6 +171,9 @@ void ArticleListModel::setCurrentFeedId(qint64 id)
     if (m_currentFeedId == id) return;
     m_currentFeedId = id;
     m_currentCategoryId = -1;
+    Settings::self()->setLastFeedId(m_currentFeedId);
+    Settings::self()->setLastCategoryId(m_currentCategoryId);
+    Settings::self()->save();
     refresh(true);
     emit currentFeedIdChanged();
     emit currentCategoryIdChanged();
@@ -180,6 +186,9 @@ void ArticleListModel::setCurrentCategoryId(qint64 id)
     if (m_currentCategoryId == id) return;
     m_currentCategoryId = id;
     m_currentFeedId = -1;
+    Settings::self()->setLastFeedId(m_currentFeedId);
+    Settings::self()->setLastCategoryId(m_currentCategoryId);
+    Settings::self()->save();
     refresh(true);
     emit currentCategoryIdChanged();
     emit currentFeedIdChanged();
@@ -545,6 +554,9 @@ void ArticleListModel::refresh(bool forceReset)
         emit currentCategoryIdChanged();
     }
     if (selectionPruned) {
+        Settings::self()->setLastFeedId(m_currentFeedId);
+        Settings::self()->setLastCategoryId(m_currentCategoryId);
+        Settings::self()->save();
         forceReset = true;
         emit currentNameChanged();
         emit continuousFlowChanged();

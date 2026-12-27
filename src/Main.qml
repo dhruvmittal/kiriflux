@@ -13,10 +13,63 @@ Kirigami.ApplicationWindow {
     id: root
 
     title: "Kiriflux"
-    width: 1200
-    height: 800
+    width: App.settings ? App.settings.windowWidth : 1200
+    height: App.settings ? App.settings.windowHeight : 800
     minimumWidth: layoutMode === 1 ? 320 : 900
     minimumHeight: layoutMode === 1 ? 400 : 600
+    property bool sessionReady: false
+
+    Timer {
+        id: saveGeometryTimer
+        interval: 300
+        repeat: false
+        onTriggered: {
+            if (!App.settings || root.visibility !== Window.Windowed) return;
+            App.settings.windowWidth = Math.max(320, Math.round(root.width));
+            App.settings.windowHeight = Math.max(400, Math.round(root.height));
+            App.settings.save();
+        }
+    }
+
+    onWidthChanged: {
+        if (root.sessionReady && root.visibility === Window.Windowed) {
+            saveGeometryTimer.restart();
+        }
+    }
+
+    onHeightChanged: {
+        if (root.sessionReady && root.visibility === Window.Windowed) {
+            saveGeometryTimer.restart();
+        }
+    }
+
+    onVisibilityChanged: {
+        if (!root.sessionReady || !App.settings) return;
+        if (root.visibility !== Window.Minimized && root.visibility !== Window.Hidden) {
+            App.settings.windowMaximized = (root.visibility === Window.Maximized);
+            App.settings.save();
+        }
+    }
+
+    onClosing: {
+        saveGeometryTimer.stop();
+        if (!App.settings) return;
+        if (root.visibility !== Window.Minimized && root.visibility !== Window.Hidden) {
+            App.settings.windowMaximized = (root.visibility === Window.Maximized);
+            if (root.visibility === Window.Windowed) {
+                App.settings.windowWidth = Math.max(320, Math.round(root.width));
+                App.settings.windowHeight = Math.max(400, Math.round(root.height));
+            }
+        }
+        App.settings.save();
+    }
+
+    Component.onCompleted: {
+        if (App.settings && App.settings.windowMaximized) {
+            root.visibility = Window.Maximized;
+        }
+        root.sessionReady = true;
+    }
 
     // ── Preferences & About Dialogs ────────────────────────────────
     SettingsPage {
@@ -86,11 +139,15 @@ Kirigami.ApplicationWindow {
     // 3 columns: Drawer pinned (modal=false) + pageStack wide
     // 2 columns: Drawer modal (closeable) + pageStack wide
     // 1 column:  Drawer modal + pageStack narrow (one page at a time)
-    property int layoutMode: 3 // Default to 3-column
+    property int layoutMode: App.settings ? App.settings.layoutMode : 3
 
     // Imperative drawerOpen keeps manual hamburger toggling working in 1/2-column modes
     onLayoutModeChanged: {
         globalDrawer.drawerOpen = (layoutMode === 3 && !Kirigami.Settings.isMobile);
+        if (root.sessionReady && App.settings) {
+            App.settings.layoutMode = layoutMode;
+            App.settings.save();
+        }
     }
 
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar

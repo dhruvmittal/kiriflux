@@ -31,6 +31,34 @@
       <label>Last selected filter mode (all, unread, starred)</label>
       <default>all</default>
     </entry>
+    <entry name="WindowWidth" type="Int">
+      <label>Saved main window width</label>
+      <default>1200</default>
+      <min>320</min>
+    </entry>
+    <entry name="WindowHeight" type="Int">
+      <label>Saved main window height</label>
+      <default>800</default>
+      <min>400</min>
+    </entry>
+    <entry name="WindowMaximized" type="Bool">
+      <label>Whether the main window was maximized</label>
+      <default>false</default>
+    </entry>
+    <entry name="LayoutMode" type="Int">
+      <label>Saved column layout mode (1, 2, or 3)</label>
+      <default>3</default>
+      <min>1</min>
+      <max>3</max>
+    </entry>
+    <entry name="LastFeedId" type="LongLong">
+      <label>Last selected feed ID (-1 for none)</label>
+      <default>-1</default>
+    </entry>
+    <entry name="LastCategoryId" type="LongLong">
+      <label>Last selected category ID (-1 for none)</label>
+      <default>-1</default>
+    </entry>
     <entry name="TitleLines" type="Int">
       <label>Maximum number of lines for article titles</label>
       <default>2</default>

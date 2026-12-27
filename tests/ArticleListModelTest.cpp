@@ -41,6 +41,7 @@ private slots:
     void testLazyContentCacheAndMetadata();
     void testActiveArticleStateAndGranularSignals();
     void testSeenBeforePassedAndChannelIsolation();
+    void testSessionScopePersistenceAndFallback();
 
 private:
     void seedData();
@@ -1138,6 +1139,63 @@ void ArticleListModelTest::testSeenBeforePassedAndChannelIsolation()
     model.clearViewportSeen(ArticleListModel::FlowViewport);
     model.markSeenReadUpTo(ArticleListModel::FlowViewport, 5);
     QCOMPARE(DatabaseManager::instance().getArticleById(5)->status, ArticleStatus::Unread);
+}
+
+void ArticleListModelTest::testSessionScopePersistenceAndFallback()
+{
+    DatabaseManager::instance().clearAllData();
+    DatabaseManager::instance().saveCategories({Category{1, QStringLiteral("Cat1"), 0}, Category{2, QStringLiteral("Cat2"), 0}});
+    DatabaseManager::instance().saveFeeds({Feed{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0}});
+    Article a1;
+    a1.id = 1; a1.feedId = 10; a1.title = QStringLiteral("A1"); a1.status = ArticleStatus::Unread;
+    DatabaseManager::instance().saveArticles({a1});
+
+    {
+        ArticleListModel model;
+        model.setCurrentFeedId(10);
+        QCOMPARE(Settings::self()->lastFeedId(), qint64(10));
+        QCOMPARE(Settings::self()->lastCategoryId(), qint64(-1));
+    }
+    {
+        ArticleListModel restored;
+        QCOMPARE(restored.currentFeedId(), qint64(10));
+        QCOMPARE(restored.currentCategoryId(), qint64(-1));
+        QCOMPARE(restored.rowCount(), 1);
+    }
+
+    // Category persistence
+    {
+        ArticleListModel model;
+        model.setCurrentCategoryId(2);
+        QCOMPARE(Settings::self()->lastFeedId(), qint64(-1));
+        QCOMPARE(Settings::self()->lastCategoryId(), qint64(2));
+    }
+    {
+        ArticleListModel restored;
+        QCOMPARE(restored.currentCategoryId(), qint64(2));
+        QCOMPARE(restored.currentFeedId(), qint64(-1));
+    }
+
+    // Deleted saved feed falls back to All Articles (-1) and persists the reset
+    Settings::self()->setLastFeedId(999);
+    Settings::self()->setLastCategoryId(-1);
+    Settings::self()->save();
+    {
+        ArticleListModel restored;
+        QCOMPARE(restored.currentFeedId(), qint64(-1));
+        QCOMPARE(restored.currentCategoryId(), qint64(-1));
+        QCOMPARE(Settings::self()->lastFeedId(), qint64(-1));
+    }
+
+    // Deleted saved category falls back to All Articles (-1)
+    Settings::self()->setLastFeedId(-1);
+    Settings::self()->setLastCategoryId(888);
+    Settings::self()->save();
+    {
+        ArticleListModel restored;
+        QCOMPARE(restored.currentCategoryId(), qint64(-1));
+        QCOMPARE(Settings::self()->lastCategoryId(), qint64(-1));
+    }
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)
