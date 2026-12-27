@@ -42,6 +42,7 @@ private slots:
     void testActiveArticleStateAndGranularSignals();
     void testSeenBeforePassedAndChannelIsolation();
     void testSessionScopePersistenceAndFallback();
+    void testSortOrderAndIncrementalRefresh();
 
 private:
     void seedData();
@@ -1196,6 +1197,75 @@ void ArticleListModelTest::testSessionScopePersistenceAndFallback()
         QCOMPARE(restored.currentCategoryId(), qint64(-1));
         QCOMPARE(Settings::self()->lastCategoryId(), qint64(-1));
     }
+}
+
+void ArticleListModelTest::testSortOrderAndIncrementalRefresh()
+{
+    DatabaseManager::instance().clearAllData();
+    DatabaseManager::instance().saveFeeds({Feed{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0}});
+
+    const QDateTime base = QDateTime::fromString(QStringLiteral("2026-12-01T12:00:00Z"), Qt::ISODate);
+    auto makeArt = [&](qint64 id, int minuteOffset) {
+        Article a;
+        a.id = id;
+        a.feedId = 10;
+        a.title = QStringLiteral("A%1").arg(id);
+        a.status = ArticleStatus::Unread;
+        a.publishedAt = base.addSecs(minuteOffset * 60);
+        return a;
+    };
+
+    DatabaseManager::instance().saveArticles({makeArt(1, 1), makeArt(3, 3), makeArt(4, 4)});
+
+    // Default desc (newest first): [4, 3, 1]
+    ArticleListModel model;
+    QCOMPARE(model.sortOrder(), QStringLiteral("desc"));
+    QCOMPARE(model.idAt(0), qint64(4));
+    QCOMPARE(model.idAt(1), qint64(3));
+    QCOMPARE(model.idAt(2), qint64(1));
+
+    // Switch to asc (oldest first): [1, 3, 4], persisted in KConfig
+    QSignalSpy sortSpy(&model, &ArticleListModel::sortOrderChanged);
+    model.setSortOrder(QStringLiteral("asc"));
+    QCOMPARE(model.sortOrder(), QStringLiteral("asc"));
+    QCOMPARE(Settings::self()->sortOrder(), QStringLiteral("asc"));
+    QCOMPARE(sortSpy.count(), 1);
+    QCOMPARE(model.idAt(0), qint64(1));
+    QCOMPARE(model.idAt(1), qint64(3));
+    QCOMPARE(model.idAt(2), qint64(4));
+
+    // Incremental insert in asc order: insert id=2 (between 1 and 3) without full reset
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy insertSpy(&model, &QAbstractItemModel::rowsInserted);
+    DatabaseManager::instance().saveArticles({makeArt(2, 2)});
+    model.refresh(false);
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(insertSpy.count(), 1);
+    QCOMPARE(model.rowCount(), 4);
+    QCOMPARE(model.idAt(0), qint64(1));
+    QCOMPARE(model.idAt(1), qint64(2));
+    QCOMPARE(model.idAt(2), qint64(3));
+    QCOMPARE(model.idAt(3), qint64(4));
+
+    // Restored instance inherits asc order and lazy fetchMore preserves it
+    QList<Article> extra;
+    for (int i = 5; i <= 12; ++i) {
+        extra.append(makeArt(i, i));
+    }
+    DatabaseManager::instance().saveArticles(extra);
+    Settings::self()->setLazyLoadingEnabled(true);
+    Settings::self()->setLazyLoadingBatchSize(10);
+    Settings::self()->save();
+    ArticleListModel lazyModel;
+    QCOMPARE(lazyModel.sortOrder(), QStringLiteral("asc"));
+    QCOMPARE(lazyModel.rowCount(), 10);
+    QCOMPARE(lazyModel.idAt(0), qint64(1));
+    QCOMPARE(lazyModel.idAt(9), qint64(10));
+    QVERIFY(lazyModel.canFetchMore(QModelIndex()));
+    lazyModel.fetchMore(QModelIndex());
+    QCOMPARE(lazyModel.rowCount(), 12);
+    QCOMPARE(lazyModel.idAt(10), qint64(11));
+    QCOMPARE(lazyModel.idAt(11), qint64(12));
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

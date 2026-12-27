@@ -339,7 +339,7 @@ static void appendArticleFromAndFilter(QString& sql,
     appendArticleFilter(sql, binds, feedId, categoryId, status, filterStarred);
 }
 
-QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, int limit, int offset, const QString& searchQuery, bool includeContent) const
+QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, ArticleStatus filterStatus, bool filterStarred, int limit, int offset, const QString& searchQuery, bool includeContent, bool sortAscending) const
 {
     QList<Article> articles;
     QSqlQuery query(getDb());
@@ -357,7 +357,9 @@ QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, Ar
               "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon ");
     QList<QVariant> binds;
     appendArticleFromAndFilter(sql, binds, feedId, categoryId, filterStatus, filterStarred, searchQuery);
-    sql += QStringLiteral("ORDER BY a.published_at DESC, a.id DESC ");
+    sql += sortAscending
+        ? QStringLiteral("ORDER BY a.published_at ASC, a.id ASC ")
+        : QStringLiteral("ORDER BY a.published_at DESC, a.id DESC ");
 
     if (limit > 0) {
         sql += QStringLiteral("LIMIT ? OFFSET ?");

@@ -114,6 +114,9 @@ ArticleListModel::ArticleListModel(SyncEngine *syncEngine, DatabaseManager *db, 
         m_filterMode = QStringLiteral("all");
     }
 
+    const QString savedSort = Settings::self()->sortOrder();
+    m_sortOrder = (savedSort == QLatin1String("asc")) ? QStringLiteral("asc") : QStringLiteral("desc");
+
     m_currentFeedId = Settings::self()->lastFeedId();
     m_currentCategoryId = (m_currentFeedId != -1) ? -1 : Settings::self()->lastCategoryId();
 
@@ -154,8 +157,9 @@ void ArticleListModel::fetchMore(const QModelIndex &parent)
     bool starred = false;
     decodeFilterMode(m_filterMode, status, starred);
 
+    const bool sortAsc = (m_sortOrder == QLatin1String("asc"));
     QList<Article> moreArticles = m_db->getArticles(
-        m_currentFeedId, m_currentCategoryId, status, starred, batchSize, offset, m_searchQuery, /*includeContent=*/false);
+        m_currentFeedId, m_currentCategoryId, status, starred, batchSize, offset, m_searchQuery, /*includeContent=*/false, sortAsc);
 
     if (moreArticles.isEmpty()) return;
 
@@ -303,6 +307,17 @@ void ArticleListModel::setFilterMode(const QString &mode)
     Settings::self()->save();
     refresh(true);
     emit filterChanged();
+}
+
+void ArticleListModel::setSortOrder(const QString &order)
+{
+    const QString normalized = (order == QLatin1String("asc")) ? QStringLiteral("asc") : QStringLiteral("desc");
+    if (m_sortOrder == normalized) return;
+    m_sortOrder = normalized;
+    Settings::self()->setSortOrder(m_sortOrder);
+    Settings::self()->save();
+    refresh(true);
+    emit sortOrderChanged();
 }
 
 void ArticleListModel::setSearchQuery(const QString &query)
@@ -577,8 +592,9 @@ void ArticleListModel::refresh(bool forceReset)
         m_totalAvailableCount = -1;
     }
 
+    const bool sortAsc = (m_sortOrder == QLatin1String("asc"));
     QList<Article> newArticles = m_db->getArticles(
-        m_currentFeedId, m_currentCategoryId, status, starred, limit, 0, m_searchQuery, /*includeContent=*/false);
+        m_currentFeedId, m_currentCategoryId, status, starred, limit, 0, m_searchQuery, /*includeContent=*/false, sortAsc);
 
     if (forceReset || m_articles.isEmpty()) {
         beginResetModel();
@@ -599,6 +615,12 @@ void ArticleListModel::refresh(bool forceReset)
     }
 
     const bool guardUnread = (m_filterMode == QLatin1String("unread"));
+    auto comesBefore = [sortAsc](const Article& a, const Article& b) {
+        if (a.publishedAt != b.publishedAt) {
+            return sortAsc ? (a.publishedAt < b.publishedAt) : (a.publishedAt > b.publishedAt);
+        }
+        return sortAsc ? (a.id < b.id) : (a.id > b.id);
+    };
     int oldIdx = 0;
     int newIdx = 0;
 
@@ -612,18 +634,11 @@ void ArticleListModel::refresh(bool forceReset)
             oldIdx++;
             newIdx++;
         } else {
-            bool newIsFirst = false;
-            if (newArticles[newIdx].publishedAt > m_articles[oldIdx].publishedAt) {
-                newIsFirst = true;
-            } else if (newArticles[newIdx].publishedAt == m_articles[oldIdx].publishedAt) {
-                newIsFirst = (newArticles[newIdx].id > m_articles[oldIdx].id);
-            }
+            bool newIsFirst = comesBefore(newArticles[newIdx], m_articles[oldIdx]);
 
             if (newIsFirst) {
                 int startInsertIdx = newIdx;
-                while (newIdx < newArticles.size() && 
-                       ((newArticles[newIdx].publishedAt > m_articles[oldIdx].publishedAt) || 
-                        (newArticles[newIdx].publishedAt == m_articles[oldIdx].publishedAt && newArticles[newIdx].id > m_articles[oldIdx].id))) {
+                while (newIdx < newArticles.size() && comesBefore(newArticles[newIdx], m_articles[oldIdx])) {
                     if (oldIds.contains(newArticles[newIdx].id)) {
                         // Article timestamp/order shifted; reset cleanly instead of creating duplicate IDs
                         beginResetModel();
@@ -651,9 +666,7 @@ void ArticleListModel::refresh(bool forceReset)
                     oldIdx++; // Evaporation Guard: keep locally read items in the unread list until hard reset
                 } else {
                     int startRemoveIdx = oldIdx;
-                    while (oldIdx < m_articles.size() && 
-                           ((m_articles[oldIdx].publishedAt > newArticles[newIdx].publishedAt) || 
-                            (m_articles[oldIdx].publishedAt == newArticles[newIdx].publishedAt && m_articles[oldIdx].id > newArticles[newIdx].id))) {
+                    while (oldIdx < m_articles.size() && comesBefore(m_articles[oldIdx], newArticles[newIdx])) {
                         if (guardUnread && m_articles[oldIdx].status == ArticleStatus::Read) break;
                         oldIds.remove(m_articles[oldIdx].id);
                         m_contentCache.remove(m_articles[oldIdx].id);

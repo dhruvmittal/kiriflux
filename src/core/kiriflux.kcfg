@@ -31,6 +31,10 @@
       <label>Last selected filter mode (all, unread, starred)</label>
       <default>all</default>
     </entry>
+    <entry name="SortOrder" type="String">
+      <label>Article list sort order (desc for newest first, asc for oldest first)</label>
+      <default>desc</default>
+    </entry>
     <entry name="WindowWidth" type="Int">
       <label>Saved main window width</label>
       <default>1200</default>

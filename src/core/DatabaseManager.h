@@ -90,7 +90,7 @@ public:
 
     // Articles
     bool saveArticles(const QList<Article>& articles, bool skipNewRead = false);
-    QList<Article> getArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, int limit = -1, int offset = 0, const QString& searchQuery = {}, bool includeContent = true) const;
+    QList<Article> getArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, int limit = -1, int offset = 0, const QString& searchQuery = {}, bool includeContent = true, bool sortAscending = false) const;
     QString getArticleContent(qint64 id) const;
     int countArticles(qint64 feedId = -1, qint64 categoryId = -1, ArticleStatus status = ArticleStatus::Unread, bool filterStarred = false, const QString& searchQuery = {}) const;
     QList<qint64> getUnreadArticleIds(qint64 feedId = -1, qint64 categoryId = -1, bool filterStarred = false, const QDateTime& olderThanUtc = {}, const QString& searchQuery = {}) const;

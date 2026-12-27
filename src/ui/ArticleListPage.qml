@@ -120,6 +120,21 @@ Kirigami.Page {
                 checked: App.articleListModel.filterMode === "starred"
                 onTriggered: App.articleListModel.filterMode = "starred"
             }
+            Kirigami.Action {
+                separator: true
+            }
+            Kirigami.Action {
+                text: i18n("Newest First")
+                checkable: true
+                checked: App.articleListModel.sortOrder !== "asc"
+                onTriggered: App.articleListModel.sortOrder = "desc"
+            }
+            Kirigami.Action {
+                text: i18n("Oldest First")
+                checkable: true
+                checked: App.articleListModel.sortOrder === "asc"
+                onTriggered: App.articleListModel.sortOrder = "asc"
+            }
         }
     ]
 
