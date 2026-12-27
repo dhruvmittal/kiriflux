@@ -621,7 +621,7 @@ Kirigami.Page {
         }
         width: 6
         z: 50
-        enabled: Boolean(applicationWindow()) && applicationWindow().layoutMode !== 1 && !(App.settings && App.settings.lockPaneWidths)
+        enabled: Boolean(App.settings) && App.settings.layoutMode !== 1 && !App.settings.lockPaneWidths
         visible: enabled
         hoverEnabled: true
         cursorShape: Qt.SplitHCursor
