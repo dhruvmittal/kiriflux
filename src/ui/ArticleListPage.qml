@@ -24,6 +24,85 @@ Kirigami.Page {
         root.searchVisible = false;
         articleListView.forceActiveFocus();
     }
+
+    TextEdit {
+        id: clipboardHelper
+        visible: false
+    }
+
+    function copyToClipboard(text) {
+        clipboardHelper.text = text;
+        clipboardHelper.selectAll();
+        clipboardHelper.copy();
+    }
+
+    QQC2.Menu {
+        id: articleContextMenu
+        property int targetRow: -1
+        property var targetId: -1
+        property string targetUrl: ""
+        property bool targetUnread: false
+        property bool targetStarred: false
+
+        function openForRow(row, id, url, isUnread, isStarred) {
+            targetRow = row;
+            targetId = id;
+            targetUrl = url || "";
+            targetUnread = isUnread;
+            targetStarred = isStarred;
+            popup();
+        }
+
+        QQC2.MenuItem {
+            text: articleContextMenu.targetUnread ? i18n("Mark as Read") : i18n("Mark as Unread")
+            icon.name: articleContextMenu.targetUnread ? "mail-mark-read" : "mail-mark-unread"
+            onTriggered: {
+                if (articleContextMenu.targetId >= 0) {
+                    App.articleListModel.markAsReadById(articleContextMenu.targetId, articleContextMenu.targetUnread);
+                }
+            }
+        }
+        QQC2.MenuItem {
+            text: articleContextMenu.targetStarred ? i18n("Remove Star") : i18n("Add Star")
+            icon.name: articleContextMenu.targetStarred ? "rating-unrated" : "rating"
+            onTriggered: {
+                if (articleContextMenu.targetId >= 0) {
+                    App.articleListModel.toggleStarredById(articleContextMenu.targetId);
+                }
+            }
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: i18n("Mark Above as Read")
+            icon.name: "go-up"
+            enabled: articleContextMenu.targetRow > 0
+            onTriggered: App.articleListModel.markAboveAsRead(articleContextMenu.targetRow)
+        }
+        QQC2.MenuItem {
+            text: i18n("Mark Below as Read")
+            icon.name: "go-down"
+            enabled: articleContextMenu.targetRow >= 0 && articleContextMenu.targetRow < articleListView.count - 1
+            onTriggered: App.articleListModel.markBelowAsRead(articleContextMenu.targetRow)
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: i18n("Copy Link")
+            icon.name: "edit-copy"
+            enabled: articleContextMenu.targetUrl.length > 0
+            onTriggered: {
+                root.copyToClipboard(articleContextMenu.targetUrl);
+                if (applicationWindow()) {
+                    applicationWindow().showPassiveNotification(i18n("Link copied to clipboard"));
+                }
+            }
+        }
+        QQC2.MenuItem {
+            text: i18n("Open in Browser")
+            icon.name: "internet-web-browser"
+            enabled: articleContextMenu.targetUrl.length > 0
+            onTriggered: Qt.openUrlExternally(articleContextMenu.targetUrl)
+        }
+    }
     
     padding: 0
     leftPadding: 0
@@ -433,6 +512,18 @@ Kirigami.Page {
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                     
                     onClicked: root.openArticle(index)
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onClicked: articleContextMenu.openForRow(
+                            index,
+                            model.id,
+                            model.url || "",
+                            model.status === "unread",
+                            Boolean(model.starred)
+                        )
+                    }
 
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.mediumSpacing

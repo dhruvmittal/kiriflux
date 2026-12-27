@@ -43,6 +43,7 @@ private slots:
     void testSeenBeforePassedAndChannelIsolation();
     void testSessionScopePersistenceAndFallback();
     void testSortOrderAndIncrementalRefresh();
+    void testMarkAboveAndBelowAsRead();
 
 private:
     void seedData();
@@ -1266,6 +1267,63 @@ void ArticleListModelTest::testSortOrderAndIncrementalRefresh()
     QCOMPARE(lazyModel.rowCount(), 12);
     QCOMPARE(lazyModel.idAt(10), qint64(11));
     QCOMPARE(lazyModel.idAt(11), qint64(12));
+}
+
+void ArticleListModelTest::testMarkAboveAndBelowAsRead()
+{
+    DatabaseManager::instance().clearAllData();
+    DatabaseManager::instance().saveFeeds({Feed{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0}});
+
+    const QDateTime base = QDateTime::fromString(QStringLiteral("2026-12-01T12:00:00Z"), Qt::ISODate);
+    auto makeArt = [&](qint64 id, int minuteOffset) {
+        Article a;
+        a.id = id;
+        a.feedId = 10;
+        a.title = QStringLiteral("A%1").arg(id);
+        a.status = ArticleStatus::Unread;
+        a.publishedAt = base.addSecs(minuteOffset * 60);
+        return a;
+    };
+
+    DatabaseManager::instance().saveArticles({makeArt(1, 1), makeArt(2, 2), makeArt(3, 3), makeArt(4, 4)});
+
+    // Descending order: [4, 3, 2, 1]
+    ArticleListModel model;
+    QSignalSpy bulkSpy(&model, &ArticleListModel::bulkMarkedRead);
+
+    // Boundary no-ops
+    model.markAboveAsRead(0);
+    model.markBelowAsRead(3);
+    QCOMPARE(bulkSpy.count(), 0);
+
+    // Mark above row 2 (ids 4, 3)
+    model.selectArticle(0, false); // id=4 is active
+    QSignalSpy activeUnreadSpy(&model, &ArticleListModel::activeUnreadChanged);
+    model.markAboveAsRead(2);
+    QCOMPARE(bulkSpy.count(), 1);
+    QCOMPARE(bulkSpy.first().first().toInt(), 2);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Unread);
+    QVERIFY(!model.activeIsUnread());
+    QCOMPARE(activeUnreadSpy.count(), 1);
+
+    // Undo restores ids 4 and 3
+    model.undoLastBulkMarkRead();
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Unread);
+
+    // Ascending order: [1, 2, 3, 4] -> mark below row 1 marks ids 3 and 4
+    model.setSortOrder(QStringLiteral("asc"));
+    bulkSpy.clear();
+    model.markBelowAsRead(1);
+    QCOMPARE(bulkSpy.count(), 1);
+    QCOMPARE(bulkSpy.first().first().toInt(), 2);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Read);
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

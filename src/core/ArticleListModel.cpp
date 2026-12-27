@@ -404,6 +404,34 @@ void ArticleListModel::markScopeOlderThanDays(qint64 feedId, qint64 categoryId, 
     applyBulkMarkRead(dbUnreadIds);
 }
 
+void ArticleListModel::markAboveAsRead(int row)
+{
+    if (row <= 0 || row >= m_articles.size()) return;
+    QList<qint64> unreadIds;
+    for (int i = 0; i < row; ++i) {
+        if (m_articles.at(i).status == ArticleStatus::Unread) {
+            unreadIds.append(m_articles.at(i).id);
+        }
+    }
+    if (!unreadIds.isEmpty()) {
+        applyBulkMarkRead(unreadIds);
+    }
+}
+
+void ArticleListModel::markBelowAsRead(int row)
+{
+    if (row < 0 || row >= m_articles.size() - 1) return;
+    QList<qint64> unreadIds;
+    for (int i = row + 1; i < m_articles.size(); ++i) {
+        if (m_articles.at(i).status == ArticleStatus::Unread) {
+            unreadIds.append(m_articles.at(i).id);
+        }
+    }
+    if (!unreadIds.isEmpty()) {
+        applyBulkMarkRead(unreadIds);
+    }
+}
+
 void ArticleListModel::applyBulkMarkRead(const QList<qint64>& unreadIds)
 {
     m_db->markArticlesAsRead(unreadIds, true);
@@ -418,6 +446,10 @@ void ArticleListModel::applyBulkMarkRead(const QList<qint64>& unreadIds)
             QModelIndex qidx = index(i, 0);
             emit dataChanged(qidx, qidx, {StatusRole});
         }
+    }
+    if (m_hasActiveArticle && idSet.contains(m_activeArticle.id) && m_activeArticle.status != ArticleStatus::Read) {
+        m_activeArticle.status = ArticleStatus::Read;
+        emit activeUnreadChanged();
     }
 
     if (Settings::self()->lazyLoadingEnabled() && m_filterMode == QLatin1String("unread")) {

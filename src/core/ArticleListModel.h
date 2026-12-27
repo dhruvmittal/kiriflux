@@ -112,6 +112,8 @@ public slots:
     void markAllAsRead();
     Q_INVOKABLE void markOlderThanDays(int days);
     Q_INVOKABLE void markScopeOlderThanDays(qint64 feedId, qint64 categoryId, int days);
+    Q_INVOKABLE void markAboveAsRead(int row);
+    Q_INVOKABLE void markBelowAsRead(int row);
     Q_INVOKABLE void undoLastBulkMarkRead();
     void toggleStarred(int index);
     void toggleStarredById(qint64 id);
