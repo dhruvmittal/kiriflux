@@ -38,6 +38,7 @@ find_package(KF6I18n REQUIRED)
 find_package(KF6Config REQUIRED)
 find_package(KF6DBusAddons REQUIRED)
 find_package(KF6SyntaxHighlighting REQUIRED)
+find_package(Qt6Keychain REQUIRED)
 
 find_path(LEXBOR_INCLUDE_DIR NAMES lexbor/html/parser.h REQUIRED)
 find_library(LEXBOR_LIBRARY NAMES lexbor REQUIRED)

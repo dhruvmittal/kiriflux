@@ -19,13 +19,20 @@ QQC2.Dialog {
     property string currentFontProperty: ""
     property string initialApiUrl: ""
     property string initialApiKey: ""
+    property string editedApiKey: ""
 
     onOpened: {
         initialApiUrl = App.settings.apiUrl;
-        initialApiKey = App.settings.apiKey;
+        initialApiKey = App.credentials ? App.credentials.apiKey : App.settings.apiKey;
+        editedApiKey = initialApiKey;
     }
 
     onAccepted: {
+        if (App.credentials) {
+            App.credentials.saveApiKey(settingsDialog.editedApiKey);
+        } else {
+            App.settings.apiKey = settingsDialog.editedApiKey;
+        }
         App.settings.save();
         App.syncEngine.onSettingsSaved(initialApiUrl, initialApiKey);
     }
@@ -210,9 +217,20 @@ QQC2.Dialog {
                             id: apiKeyField
                             placeholderText: i18n("Your Miniflux API Key")
                             echoMode: QQC2.TextField.Password
-                            text: App.settings.apiKey
+                            text: settingsDialog.editedApiKey
                             Layout.fillWidth: true
-                            onTextEdited: App.settings.apiKey = text
+                            onTextEdited: settingsDialog.editedApiKey = text
+                        }
+
+                        Item {}
+                        QQC2.Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            font.pointSize: Math.max(8, Kirigami.Theme.smallFont.pointSize)
+                            color: Kirigami.Theme.disabledTextColor
+                            text: (App.credentials && App.credentials.keychainAvailable)
+                                ? i18n("Stored securely in system keychain")
+                                : i18n("System keychain unavailable — stored in local config")
                         }
                     }
                     Item { Layout.fillHeight: true }

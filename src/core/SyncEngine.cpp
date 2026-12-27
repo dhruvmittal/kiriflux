@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SyncEngine.h"
+#include "CredentialStore.h"
 #include "DatabaseManager.h"
 #include "HtmlDocumentParser.h"
 #include "KirifluxLogging.h"
@@ -67,10 +68,16 @@ bool hasMeaningfulHtmlContent(const QString& html)
 } // namespace
 
 SyncEngine::SyncEngine(DatabaseManager *db, QObject *parent)
+    : SyncEngine(db, nullptr, parent)
+{
+}
+
+SyncEngine::SyncEngine(DatabaseManager *db, CredentialStore *credentials, QObject *parent)
     : QObject(parent)
     , m_db(db ? db : &DatabaseManager::instance())
+    , m_credentials(credentials)
     , m_client(new MinifluxClient(this))
-    , m_outboxPusher(new OutboxPusher(m_client, m_db, this))
+    , m_outboxPusher(new OutboxPusher(m_client, m_db, m_credentials, this))
     , m_syncTimer(new QTimer(this))
     , m_errorThrottleTimer(new QTimer(this))
 {
@@ -171,6 +178,11 @@ QString SyncEngine::lastSyncTimeText() const
     return QLocale::system().toString(dt.toLocalTime(), QLocale::ShortFormat);
 }
 
+QString SyncEngine::currentApiKey() const
+{
+    return m_credentials ? m_credentials->apiKey() : Settings::self()->apiKey();
+}
+
 void SyncEngine::startIntervalSync()
 {
     m_syncTimer->start(Settings::self()->syncInterval() * 60 * 1000);
@@ -248,7 +260,7 @@ void SyncEngine::onSettingsSaved(const QString& prevUrl, const QString& prevKey)
     const QString oldUrl = normalizeApiUrl(prevUrl);
     const QString newUrl = normalizeApiUrl(Settings::self()->apiUrl());
     const QString oldKey = prevKey.trimmed();
-    const QString newKey = Settings::self()->apiKey().trimmed();
+    const QString newKey = currentApiKey().trimmed();
 
     const bool urlChanged = (oldUrl != newUrl);
     const bool keyChanged = (oldKey != newKey);
@@ -279,7 +291,7 @@ void SyncEngine::resetAndResync()
     abortReplies(m_contentReplies);
 
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     if (apiUrl.isEmpty() || apiKey.isEmpty()) {
         qCWarning(KIRIFLUX_SYNC) << "Miniflux API URL or Key not set, skipping resetAndResync.";
         return;
@@ -313,7 +325,7 @@ void SyncEngine::performSync()
     }
 
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     if (apiUrl.isEmpty() || apiKey.isEmpty()) {
         qCWarning(KIRIFLUX_SYNC) << "Miniflux API URL or Key not set, skipping sync.";
         m_isManualSync = false;
@@ -460,7 +472,7 @@ void SyncEngine::startPullPhase(quint64 syncGen)
 
     setState(SyncState::PullingMetadata);
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
 
     fetchCategoriesAndFeeds(
         syncGen, apiUrl, apiKey,
@@ -504,7 +516,7 @@ void SyncEngine::fetchBootstrapUnreadPage(quint64 syncGen, qint64 afterEntryId)
     }
 
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     const QPointer<QNetworkReply> reply = m_client->fetchEntriesPage(
         apiUrl, apiKey, QStringLiteral("/v1/entries"), query, this,
         [this, syncGen, afterEntryId](const EntriesPage& page, const std::optional<ApiError>& err) {
@@ -552,7 +564,7 @@ void SyncEngine::fetchBootstrapStarredPage(quint64 syncGen, qint64 afterEntryId)
     }
 
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     const QPointer<QNetworkReply> reply = m_client->fetchEntriesPage(
         apiUrl, apiKey, QStringLiteral("/v1/entries"), query, this,
         [this, syncGen, afterEntryId, apiUrl](const EntriesPage& page, const std::optional<ApiError>& err) {
@@ -625,7 +637,7 @@ void SyncEngine::fetchDeltaPage(quint64 syncGen, qint64 cursor, qint64 afterEntr
     }
 
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     const QPointer<QNetworkReply> reply = m_client->fetchEntriesPage(
         apiUrl, apiKey, QStringLiteral("/v1/entries"), query, this,
         [this, syncGen, cursor, isPageOne, apiUrl, apiKey](const EntriesPage& page, const std::optional<ApiError>& err) {
@@ -708,7 +720,7 @@ void SyncEngine::startPhase3Verify(quint64 syncGen)
 
     setState(SyncState::VerifyingCounters);
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     const QPointer<QNetworkReply> reply = m_client->fetchFeedCounters(
         apiUrl, apiKey, this,
         [this, syncGen](const QHash<qint64, int>& unreads, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
@@ -802,7 +814,7 @@ void SyncEngine::fetchFeedRepairPage(quint64 syncGen, qint64 feedId, qint64 afte
 
     const QString endpoint = QStringLiteral("/v1/feeds/%1/entries").arg(feedId);
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     const QPointer<QNetworkReply> reply = m_client->fetchEntriesPage(
         apiUrl, apiKey, endpoint, query, this,
         [this, syncGen, feedId, afterEntryId, feedUnreadIds = std::move(feedUnreadIds), remainingFeeds = std::move(remainingFeeds)](const EntriesPage& page, const std::optional<ApiError>& err) mutable {
@@ -938,7 +950,7 @@ void SyncEngine::processIconQueue()
 {
     constexpr int kIconConcurrencyLimit = 4;
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     if (apiUrl.isEmpty() || apiKey.isEmpty()) {
         m_pendingIconFeedIds.clear();
         return;
@@ -975,7 +987,7 @@ void SyncEngine::fetchFullContent(qint64 entryId)
         return;
     }
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     if (apiUrl.isEmpty() || apiKey.isEmpty()) {
         return;
     }

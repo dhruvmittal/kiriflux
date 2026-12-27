@@ -53,6 +53,7 @@
             kcoreaddons
             kitemmodels
             kdbusaddons
+            qtkeychain
             qtwebengine
             plasma-integration
             breeze
@@ -97,6 +98,8 @@
             ];
             talk-names = [
               "org.freedesktop.Notifications"
+              "org.freedesktop.secrets"
+              "org.kde.kwalletd6"
               "org.kde.StatusNotifierWatcher"
               "com.canonical.AppMenu.Registrar"
               "org.kde.kappmenu"

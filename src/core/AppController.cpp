@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AppController.h"
 #include "ArticleListModel.h"
+#include "CredentialStore.h"
 #include "DatabaseManager.h"
 #include "NetworkManager.h"
 #include "ReaderBridge.h"
@@ -11,6 +12,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QTimer>
+#include <memory>
 
 AppController *AppController::s_instance = nullptr;
 
@@ -56,7 +58,10 @@ bool AppController::init(const QString &dbPath)
         }
     }
 
-    m_syncEngine = new SyncEngine(m_db, this);
+    m_credentials = new CredentialStore(this);
+    m_credentials->load();
+
+    m_syncEngine = new SyncEngine(m_db, m_credentials, this);
     if (auto *app = QCoreApplication::instance()) {
         connect(app, &QCoreApplication::aboutToQuit, m_syncEngine, &SyncEngine::shutdown);
     }
@@ -66,7 +71,16 @@ bool AppController::init(const QString &dbPath)
     m_readerBridge = new ReaderBridge(this);
 
     m_syncEngine->startIntervalSync();
-    QTimer::singleShot(2000, m_syncEngine, &SyncEngine::startStartupSync);
+    if (m_credentials->loaded()) {
+        QTimer::singleShot(2000, m_syncEngine, &SyncEngine::startStartupSync);
+    } else {
+        auto conn = std::make_shared<QMetaObject::Connection>();
+        *conn = connect(m_credentials, &CredentialStore::loadedChanged, this, [this, conn]() {
+            if (!m_credentials->loaded()) return;
+            disconnect(*conn);
+            QTimer::singleShot(2000, m_syncEngine, &SyncEngine::startStartupSync);
+        });
+    }
     return true;
 }
 

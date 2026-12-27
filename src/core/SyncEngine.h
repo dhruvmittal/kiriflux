@@ -13,6 +13,7 @@
 #include "DatabaseManager.h"
 #include "MinifluxClient.h"
 
+class CredentialStore;
 class OutboxPusher;
 
 class SyncEngine : public QObject
@@ -33,6 +34,7 @@ public:
     };
 
     explicit SyncEngine(DatabaseManager *db = &DatabaseManager::instance(), QObject *parent = nullptr);
+    SyncEngine(DatabaseManager *db, CredentialStore *credentials, QObject *parent = nullptr);
     ~SyncEngine() override;
 
     static QList<QUrl> extractImageUrls(const QString& html, const QUrl& baseUrl);
@@ -69,6 +71,7 @@ signals:
     void syncError(const QString& message);
 
 private:
+    QString currentApiKey() const;
     void setState(SyncState newState);
     void performSync();
     void cancelPush();
@@ -99,6 +102,7 @@ private:
     void processIconQueue();
 
     DatabaseManager *m_db = nullptr;
+    CredentialStore *m_credentials = nullptr;
     MinifluxClient *m_client = nullptr;
     OutboxPusher *m_outboxPusher = nullptr;
     QTimer *m_syncTimer = nullptr;

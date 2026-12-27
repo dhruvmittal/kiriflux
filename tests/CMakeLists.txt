@@ -18,6 +18,7 @@ endfunction()
 
 kiriflux_add_test(DatabaseManagerTest)
 kiriflux_add_test(AppControllerTest)
+kiriflux_add_test(CredentialStoreTest)
 kiriflux_add_test(ArticleListModelTest)
 kiriflux_add_test(SidebarModelTest)
 if(KIRIFLUX_ENABLE_LIVE_TESTS)

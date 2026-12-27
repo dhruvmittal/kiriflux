@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "OutboxPusher.h"
+#include "CredentialStore.h"
 #include "DatabaseManager.h"
 #include "KirifluxLogging.h"
 #include "kiriflux.h"
@@ -53,10 +54,11 @@ void abortReplies(QList<QPointer<QNetworkReply>>& list)
 
 } // namespace
 
-OutboxPusher::OutboxPusher(MinifluxClient *client, DatabaseManager *db, QObject *parent)
+OutboxPusher::OutboxPusher(MinifluxClient *client, DatabaseManager *db, CredentialStore *credentials, QObject *parent)
     : QObject(parent)
     , m_client(client)
     , m_db(db ? db : &DatabaseManager::instance())
+    , m_credentials(credentials)
     , m_pushDebounceTimer(new QTimer(this))
 {
     m_pushDebounceTimer->setInterval(m_pushDebounceMs);
@@ -76,6 +78,11 @@ OutboxPusher::OutboxPusher(MinifluxClient *client, DatabaseManager *db, QObject 
 OutboxPusher::~OutboxPusher()
 {
     cancelPush();
+}
+
+QString OutboxPusher::currentApiKey() const
+{
+    return m_credentials ? m_credentials->apiKey() : Settings::self()->apiKey();
 }
 
 bool OutboxPusher::isInFlight() const
@@ -149,7 +156,7 @@ void OutboxPusher::cancelSyncOwnedPush()
 void OutboxPusher::startPush(bool isSyncPhase, quint64 syncGen)
 {
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     if (apiUrl.isEmpty() || apiKey.isEmpty()) {
         if (isSyncPhase) {
             emit pushCompleted(true, syncGen, false);
@@ -236,7 +243,7 @@ void OutboxPusher::processNextStatusChunk(quint64 pushGen, bool isSyncPhase, qui
     }
 
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
     const QPointer<QNetworkReply> reply = m_client->updateArticlesStatus(
         apiUrl, apiKey, entryIds, batch.status, this,
         [this, pushGen, isSyncPhase, syncGen, batch](const std::optional<ApiError>& err) {
@@ -277,7 +284,7 @@ void OutboxPusher::processNextStarredAction(quint64 pushGen, bool isSyncPhase, q
 
     const PendingAction action = m_starredQueue.takeFirst();
     const QString apiUrl = Settings::self()->apiUrl();
-    const QString apiKey = Settings::self()->apiKey();
+    const QString apiKey = currentApiKey();
 
     const QPointer<QNetworkReply> fetchReply = m_client->fetchEntry(
         apiUrl, apiKey, action.entryId, this,

@@ -23,6 +23,7 @@ depends=(
   'qt6-svg'
   'qt6-wayland'
   'qt6-webengine'
+  'qtkeychain-qt6'
   'syntax-highlighting'
 )
 makedepends=(

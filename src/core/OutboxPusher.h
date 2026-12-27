@@ -12,6 +12,8 @@
 #include "DatabaseManager.h"
 #include "MinifluxClient.h"
 
+class CredentialStore;
+
 class OutboxPusher : public QObject
 {
     Q_OBJECT
@@ -19,6 +21,7 @@ class OutboxPusher : public QObject
 public:
     explicit OutboxPusher(MinifluxClient *client,
                           DatabaseManager *db = &DatabaseManager::instance(),
+                          CredentialStore *credentials = nullptr,
                           QObject *parent = nullptr);
     ~OutboxPusher() override;
 
@@ -56,10 +59,12 @@ private:
                          const std::function<void()>& onTerminal);
     void finishPushPass(bool isSyncPhase, quint64 syncGen);
     bool hasNewerPendingActions() const;
+    QString currentApiKey() const;
     void resetInFlightState();
 
     MinifluxClient *m_client = nullptr;
     DatabaseManager *m_db = nullptr;
+    CredentialStore *m_credentials = nullptr;
     QTimer *m_pushDebounceTimer = nullptr;
 
     quint64 m_pushGen = 0;

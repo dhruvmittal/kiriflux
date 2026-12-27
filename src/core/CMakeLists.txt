@@ -2,6 +2,7 @@
 
 set(kiriflux_core_SRCS
     AppController.cpp
+    CredentialStore.cpp
     DatabaseManager.cpp
     DatabaseManager_Articles.cpp
     DatabaseManager_Sync.cpp
@@ -31,6 +32,7 @@ target_link_libraries(kiriflux_core PUBLIC
     KF6::CoreAddons
     KF6::I18n
     KF6::SyntaxHighlighting
+    Qt6Keychain::Qt6Keychain
     ${LEXBOR_LIBRARY}
 )
 
