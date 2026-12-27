@@ -39,6 +39,7 @@ private slots:
     void testMarkOlderThanAndUndo();
     void testAutoFullContentFeeds();
     void testLazyContentCacheAndMetadata();
+    void testActiveArticleStateAndGranularSignals();
 
 private:
     void seedData();
@@ -989,6 +990,80 @@ void ArticleListModelTest::testLazyContentCacheAndMetadata()
     QCOMPARE(model.data(model.index(0, 0), ArticleListModel::ContentRole).toString(), QStringLiteral("<p>Initial lazy body</p>"));
     model.onArticleContentUpdated(1);
     QCOMPARE(model.data(model.index(0, 0), ArticleListModel::ContentRole).toString(), QStringLiteral("<p>Updated lazy body</p>"));
+}
+
+void ArticleListModelTest::testActiveArticleStateAndGranularSignals()
+{
+    seedData();
+    DatabaseManager::instance().updateArticleContent(1, QStringLiteral("<p>Initial body 1</p>"));
+    DatabaseManager::instance().updateArticleContent(2, QStringLiteral("<p>Initial body 2</p>"));
+    DatabaseManager::instance().updateArticleContent(3, QStringLiteral("<p>Initial body 3</p>"));
+    ArticleListModel model;
+    QVERIFY(!model.hasActiveArticle());
+    QCOMPARE(model.activeArticleId(), qint64(-1));
+
+    QSignalSpy articleSpy(&model, &ArticleListModel::activeArticleChanged);
+    QSignalSpy contentSpy(&model, &ArticleListModel::activeContentChanged);
+    QSignalSpy unreadSpy(&model, &ArticleListModel::activeUnreadChanged);
+    QSignalSpy starredSpy(&model, &ArticleListModel::activeStarredChanged);
+
+    // Lazy selection (Continuous Flow): metadata populated, content stays empty
+    model.selectArticle(0, false);
+    QVERIFY(model.hasActiveArticle());
+    const qint64 firstId = model.activeArticleId();
+    QVERIFY(firstId > 0);
+    QVERIFY(model.activeContent().isEmpty());
+    QCOMPARE(articleSpy.count(), 1);
+    QCOMPARE(contentSpy.count(), 0);
+    QCOMPARE(unreadSpy.count(), 1);
+    QCOMPARE(starredSpy.count(), 1);
+
+    // Hydrate content on leaving Continuous Flow
+    articleSpy.clear();
+    unreadSpy.clear();
+    starredSpy.clear();
+    model.hydrateActiveContent();
+    QVERIFY(!model.activeContent().isEmpty());
+    QCOMPARE(articleSpy.count(), 0);
+    QCOMPARE(contentSpy.count(), 1);
+    QCOMPARE(unreadSpy.count(), 0);
+    QCOMPARE(starredSpy.count(), 0);
+
+    // Marking read emits ONLY activeUnreadChanged (no article/content reload)
+    contentSpy.clear();
+    const bool wasUnread = model.activeIsUnread();
+    model.markAsReadById(firstId, wasUnread);
+    QCOMPARE(model.activeIsUnread(), !wasUnread);
+    QCOMPARE(articleSpy.count(), 0);
+    QCOMPARE(contentSpy.count(), 0);
+    QCOMPARE(unreadSpy.count(), 1);
+    QCOMPARE(starredSpy.count(), 0);
+
+    // Toggling star emits ONLY activeStarredChanged (no article/content reload)
+    unreadSpy.clear();
+    const bool wasStarred = model.activeIsStarred();
+    model.toggleStarredById(firstId);
+    QCOMPARE(model.activeIsStarred(), !wasStarred);
+    QCOMPARE(articleSpy.count(), 0);
+    QCOMPARE(contentSpy.count(), 0);
+    QCOMPARE(unreadSpy.count(), 0);
+    QCOMPARE(starredSpy.count(), 1);
+
+    // Content update emits activeContentChanged
+    starredSpy.clear();
+    DatabaseManager::instance().updateArticleContent(firstId, QStringLiteral("<p>Full fetched body</p>"));
+    model.onArticleContentUpdated(firstId);
+    QCOMPARE(model.activeContent(), QStringLiteral("<p>Full fetched body</p>"));
+    QCOMPARE(contentSpy.count(), 1);
+    QCOMPARE(articleSpy.count(), 0);
+
+    // Clear active article resets all fields
+    model.clearActiveArticle();
+    QVERIFY(!model.hasActiveArticle());
+    QCOMPARE(model.activeArticleId(), qint64(-1));
+    QVERIFY(model.activeContent().isEmpty());
+    QVERIFY(!model.activeIsUnread());
+    QVERIFY(!model.activeIsStarred());
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

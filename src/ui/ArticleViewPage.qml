@@ -18,17 +18,17 @@ Kirigami.Page {
 
     signal activeIndexChanged(int index)
 
-    // Properties populated via loadArticle() / setActiveArticle()
-    property string articleTitle: ""
-    property string articleContent: ""
-    property string feedTitle: ""
-    property string author: ""
-    property var publishedAt: null
-    property bool isUnread: false
-    property bool isStarred: false
-    property string articleUrl: ""
-    property var articleId: null
-    property var articleFeedId: null
+    // Properties bound directly to C++-owned active article state in ArticleListModel
+    readonly property string articleTitle: articleListModel.hasActiveArticle ? articleListModel.activeTitle : ""
+    readonly property string articleContent: articleListModel.hasActiveArticle ? articleListModel.activeContent : ""
+    readonly property string feedTitle: articleListModel.hasActiveArticle ? articleListModel.activeFeedTitle : ""
+    readonly property string author: articleListModel.hasActiveArticle ? articleListModel.activeAuthor : ""
+    readonly property var publishedAt: articleListModel.hasActiveArticle ? articleListModel.activePublishedAt : null
+    readonly property bool isUnread: articleListModel.hasActiveArticle ? articleListModel.activeIsUnread : false
+    readonly property bool isStarred: articleListModel.hasActiveArticle ? articleListModel.activeIsStarred : false
+    readonly property string articleUrl: articleListModel.hasActiveArticle ? articleListModel.activeUrl : ""
+    readonly property var articleId: articleListModel.hasActiveArticle ? articleListModel.activeArticleId : null
+    readonly property var articleFeedId: articleListModel.hasActiveArticle ? articleListModel.activeFeedId : null
     property string hoveredLinkUrl: ""
 
     readonly property int maxReaderWidth: 760
@@ -190,38 +190,9 @@ Kirigami.Page {
         return -1;
     }
 
-    function applyArticleFields(article) {
-        if (!article || article.id === undefined) return false;
-        root.hoveredLinkUrl = "";
-        root.articleId = article.id;
-        root.articleFeedId = (article.feedId !== undefined) ? article.feedId : null;
-        root.articleTitle = article.title || "";
-        if (article.content !== undefined) {
-            root.articleContent = article.content || "";
-        }
-        root.feedTitle = article.feedTitle || "";
-        root.author = article.author || "";
-        root.publishedAt = article.publishedAt || null;
-        root.isUnread = (article.status === "unread");
-        root.isStarred = Boolean(article.starred);
-        root.articleUrl = article.url || "";
-        return true;
-    }
-
-    function loadArticle(article) {
-        if (!applyArticleFields(article)) return;
-        updateActiveView();
-    }
-
     function setActiveArticle(index) {
         if (index < 0 || index >= articleListModel.count) return;
-        let article = articleListModel.continuousFlow
-            ? articleListModel.getMetadata(index)
-            : articleListModel.get(index);
-        if (!applyArticleFields(article)) return;
-        if (!articleListModel.continuousFlow) {
-            updateActiveView();
-        }
+        articleListModel.selectArticle(index, !articleListModel.continuousFlow);
     }
 
     function scrollToArticleIndex(index) {
@@ -232,27 +203,7 @@ Kirigami.Page {
 
     function clearArticle() {
         root.hoveredLinkUrl = "";
-        root.articleId = null;
-        root.articleFeedId = null;
-        root.articleTitle = "";
-        root.articleContent = "";
-        root.feedTitle = "";
-        root.author = "";
-        root.publishedAt = null;
-        root.isUnread = false;
-        root.isStarred = false;
-        root.articleUrl = "";
-    }
-
-    function syncUpdates(modelData) {
-        root.isUnread = (modelData.status === "unread");
-        root.isStarred = Boolean(modelData.starred);
-        if (modelData.content !== undefined && modelData.content !== root.articleContent) {
-            root.articleContent = modelData.content;
-            if (!articleListModel.continuousFlow) {
-                updateActiveView();
-            }
-        }
+        articleListModel.clearActiveArticle();
     }
 
     function resyncActiveCardMetadata() {
@@ -292,6 +243,17 @@ Kirigami.Page {
 
     Connections {
         target: articleListModel
+        function onActiveArticleChanged() {
+            root.hoveredLinkUrl = "";
+            if (articleListModel.hasActiveArticle && !articleListModel.continuousFlow) {
+                root.updateActiveView();
+            }
+        }
+        function onActiveContentChanged() {
+            if (articleListModel.hasActiveArticle && !articleListModel.continuousFlow) {
+                root.updateActiveView();
+            }
+        }
         function onContinuousFlowChanged() {
             if (continuousFlowLoader.item) {
                 continuousFlowLoader.item.resetScrollState();
@@ -312,10 +274,7 @@ Kirigami.Page {
             } else if (root.articleId !== null) {
                 Qt.callLater(function() {
                     if (articleListModel.continuousFlow || root.articleId === null) return;
-                    let data = articleListModel.getById(root.articleId);
-                    if (data && data.id !== undefined) {
-                        root.loadArticle(data);
-                    }
+                    articleListModel.hydrateActiveContent();
                 });
             }
         }
@@ -454,7 +413,6 @@ Kirigami.Page {
             onTriggered: {
                 if (root.articleId !== null) {
                     articleListModel.markAsReadById(root.articleId, root.isUnread);
-                    root.isUnread = !root.isUnread;
                 }
             }
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
@@ -469,7 +427,6 @@ Kirigami.Page {
             onTriggered: {
                 if (root.articleId !== null) {
                     articleListModel.toggleStarredById(root.articleId);
-                    root.isStarred = !root.isStarred;
                 }
             }
             displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly

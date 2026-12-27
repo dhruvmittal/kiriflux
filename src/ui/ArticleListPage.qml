@@ -127,12 +127,9 @@ Kirigami.Page {
         if (index < 0 || index >= articleListModel.count) return;
         
         articleListView.currentIndex = index
-        let model = articleListModel.get(index);
+        articleListModel.selectArticle(index, !articleListModel.continuousFlow);
         if (articleListModel.continuousFlow) {
-            root.articleViewPage.setActiveArticle(index);
             root.articleViewPage.scrollToArticleIndex(index);
-        } else {
-            root.articleViewPage.loadArticle(model);
         }
 
         if (applicationWindow().pageStack.depth < 2) {
@@ -141,14 +138,14 @@ Kirigami.Page {
             applicationWindow().pageStack.currentIndex = 1;
         }
 
-        // Automatic Read Marking: On Open
-        if (settings.markAsReadOnOpen && model.status === "unread") {
+        // Automatic Read Marking: On Open (MVVM #4 follow-up)
+        if (settings.markAsReadOnOpen && articleListModel.activeIsUnread) {
             articleListModel.markAsRead(index, true);
         }
 
         // Per-feed Sticky Full Content (explicit opens only; never on passive Continuous Flow scroll)
         if (!articleListModel.continuousFlow && syncEngine) {
-            syncEngine.fetchFullContentIfAuto(model.id, model.feedId);
+            syncEngine.fetchFullContentIfAuto(articleListModel.activeArticleId, articleListModel.activeFeedId);
         }
     }
 
@@ -206,26 +203,6 @@ Kirigami.Page {
                 } else {
                     root.articleViewPage.clearArticle();
                 }
-            } else {
-                root.updateOpenArticle();
-            }
-        }
-        function onDataChanged(topLeft, bottomRight) {
-            if (!root.articleViewPage || root.articleViewPage.articleId === null) return;
-            for (let r = topLeft.row; r <= bottomRight.row; ++r) {
-                if (articleListModel.idAt(r) === root.articleViewPage.articleId) {
-                    root.updateOpenArticle();
-                    break;
-                }
-            }
-        }
-    }
-
-    function updateOpenArticle() {
-        if (root.articleViewPage && root.articleViewPage.articleId !== null) {
-            let modelData = articleListModel.getById(root.articleViewPage.articleId);
-            if (modelData && modelData.id !== undefined) {
-                root.articleViewPage.syncUpdates(modelData);
             }
         }
     }

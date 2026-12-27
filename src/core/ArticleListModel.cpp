@@ -217,6 +217,10 @@ void ArticleListModel::markArticlesAsReadByIds(const QList<qint64>& ids, bool re
             emit dataChanged(qidx, qidx, {StatusRole});
         }
     }
+    if (m_hasActiveArticle && idSet.contains(m_activeArticle.id) && m_activeArticle.status != targetStatus) {
+        m_activeArticle.status = targetStatus;
+        emit activeUnreadChanged();
+    }
 }
 
 void ArticleListModel::markReadUpTo(int endIndex)
@@ -437,6 +441,10 @@ void ArticleListModel::toggleStarredById(qint64 id)
         QModelIndex qidx = index(modelIndex, 0);
         emit dataChanged(qidx, qidx, {StarredRole});
     }
+    if (m_hasActiveArticle && m_activeArticle.id == id && m_activeArticle.starred != nextStarred) {
+        m_activeArticle.starred = nextStarred;
+        emit activeStarredChanged();
+    }
 }
 
 void ArticleListModel::onArticleContentUpdated(qint64 id)
@@ -446,13 +454,25 @@ void ArticleListModel::onArticleContentUpdated(qint64 id)
         if (m_articles.at(i).id == id) {
             auto article = m_db->getArticleById(id);
             if (article) {
-                m_contentCache.insert(id, new QString(article->content));
+                const QString fullContent = article->content;
+                m_contentCache.insert(id, new QString(fullContent));
                 article->content.clear();
                 m_articles[i] = *article;
                 QModelIndex qidx = index(i, 0);
-                emit dataChanged(qidx, qidx); 
+                emit dataChanged(qidx, qidx);
+                if (m_hasActiveArticle && m_activeArticle.id == id && m_activeContentLoaded && m_activeContent != fullContent) {
+                    m_activeContent = fullContent;
+                    emit activeContentChanged();
+                }
             }
             return;
+        }
+    }
+    if (m_hasActiveArticle && m_activeArticle.id == id && m_activeContentLoaded) {
+        const QString fullContent = m_db->getArticleContent(id);
+        if (m_activeContent != fullContent) {
+            m_activeContent = fullContent;
+            emit activeContentChanged();
         }
     }
 }
@@ -510,6 +530,7 @@ void ArticleListModel::refresh(bool forceReset)
         m_contentCache.clear();
         m_articles = newArticles;
         endResetModel();
+        syncActiveArticle();
         emit countChanged();
         return;
     }
@@ -552,6 +573,7 @@ void ArticleListModel::refresh(bool forceReset)
                         m_contentCache.clear();
                         m_articles = newArticles;
                         endResetModel();
+                        syncActiveArticle();
                         emit countChanged();
                         return;
                     }
@@ -597,6 +619,7 @@ void ArticleListModel::refresh(bool forceReset)
                 m_contentCache.clear();
                 m_articles = newArticles;
                 endResetModel();
+                syncActiveArticle();
                 emit countChanged();
                 return;
             }
@@ -630,7 +653,129 @@ void ArticleListModel::refresh(bool forceReset)
         }
     }
 
+    syncActiveArticle();
     emit countChanged();
+}
+
+void ArticleListModel::applyActiveArticle(const Article& article, bool loadContent)
+{
+    const bool idChanged = !m_hasActiveArticle || (m_activeArticle.id != article.id);
+    const bool wasUnread = activeIsUnread();
+    const bool wasStarred = activeIsStarred();
+    const bool metaChanged = idChanged
+        || m_activeArticle.feedId != article.feedId
+        || m_activeArticle.title != article.title
+        || m_activeArticle.feedTitle != article.feedTitle
+        || m_activeArticle.author != article.author
+        || m_activeArticle.publishedAt != article.publishedAt
+        || m_activeArticle.url != article.url;
+
+    m_hasActiveArticle = true;
+    m_activeArticle = article;
+    m_activeArticle.content.clear();
+
+    bool contentChanged = false;
+    if (loadContent) {
+        const QString nextContent = resolveContent(article);
+        if (!m_activeContentLoaded || m_activeContent != nextContent || idChanged) {
+            m_activeContent = nextContent;
+            contentChanged = true;
+        }
+        m_activeContentLoaded = true;
+    } else if (idChanged) {
+        if (!m_activeContent.isEmpty() || m_activeContentLoaded) {
+            m_activeContent.clear();
+            contentChanged = true;
+        }
+        m_activeContentLoaded = false;
+    }
+
+    if (metaChanged) {
+        emit activeArticleChanged();
+    }
+    if (contentChanged) {
+        emit activeContentChanged();
+    }
+    if (idChanged || wasUnread != activeIsUnread()) {
+        emit activeUnreadChanged();
+    }
+    if (idChanged || wasStarred != activeIsStarred()) {
+        emit activeStarredChanged();
+    }
+}
+
+void ArticleListModel::syncActiveArticle()
+{
+    if (!m_hasActiveArticle) {
+        return;
+    }
+    for (const Article& a : m_articles) {
+        if (a.id == m_activeArticle.id) {
+            applyActiveArticle(a, m_activeContentLoaded);
+            return;
+        }
+    }
+    const auto dbArticle = m_db->getArticleById(m_activeArticle.id);
+    if (dbArticle) {
+        if (m_activeContentLoaded) {
+            m_contentCache.insert(dbArticle->id, new QString(dbArticle->content));
+        }
+        applyActiveArticle(*dbArticle, m_activeContentLoaded);
+    }
+}
+
+void ArticleListModel::selectArticle(int row, bool loadContent)
+{
+    if (row < 0 || row >= m_articles.count()) {
+        return;
+    }
+    applyActiveArticle(m_articles.at(row), loadContent);
+}
+
+void ArticleListModel::selectArticleById(qint64 id, bool loadContent)
+{
+    for (const Article& a : m_articles) {
+        if (a.id == id) {
+            applyActiveArticle(a, loadContent);
+            return;
+        }
+    }
+    const auto dbArticle = m_db->getArticleById(id);
+    if (dbArticle) {
+        if (loadContent) {
+            m_contentCache.insert(dbArticle->id, new QString(dbArticle->content));
+        }
+        applyActiveArticle(*dbArticle, loadContent);
+    }
+}
+
+void ArticleListModel::hydrateActiveContent()
+{
+    if (!m_hasActiveArticle) {
+        return;
+    }
+    const QString nextContent = resolveContent(m_activeArticle);
+    const bool changed = !m_activeContentLoaded || m_activeContent != nextContent;
+    m_activeContent = nextContent;
+    m_activeContentLoaded = true;
+    if (changed) {
+        emit activeContentChanged();
+    }
+}
+
+void ArticleListModel::clearActiveArticle()
+{
+    if (!m_hasActiveArticle) {
+        return;
+    }
+    m_hasActiveArticle = false;
+    m_activeContentLoaded = false;
+    m_activeArticle = {};
+    m_activeContent.clear();
+    emit activeArticleChanged();
+    emit activeContentChanged();
+    emit activeUnreadChanged();
+    emit activeStarredChanged();
 }
 
 int ArticleListModel::rowCount(const QModelIndex &parent) const

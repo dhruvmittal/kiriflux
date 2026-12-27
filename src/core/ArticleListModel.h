@@ -18,6 +18,17 @@ class ArticleListModel : public QAbstractListModel
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(bool continuousFlow READ continuousFlow NOTIFY continuousFlowChanged)
     Q_PROPERTY(int autoFullContentRevision READ autoFullContentRevision NOTIFY autoFullContentFeedsChanged)
+    Q_PROPERTY(bool hasActiveArticle READ hasActiveArticle NOTIFY activeArticleChanged)
+    Q_PROPERTY(qint64 activeArticleId READ activeArticleId NOTIFY activeArticleChanged)
+    Q_PROPERTY(qint64 activeFeedId READ activeFeedId NOTIFY activeArticleChanged)
+    Q_PROPERTY(QString activeTitle READ activeTitle NOTIFY activeArticleChanged)
+    Q_PROPERTY(QString activeContent READ activeContent NOTIFY activeContentChanged)
+    Q_PROPERTY(QString activeFeedTitle READ activeFeedTitle NOTIFY activeArticleChanged)
+    Q_PROPERTY(QString activeAuthor READ activeAuthor NOTIFY activeArticleChanged)
+    Q_PROPERTY(QDateTime activePublishedAt READ activePublishedAt NOTIFY activeArticleChanged)
+    Q_PROPERTY(QString activeUrl READ activeUrl NOTIFY activeArticleChanged)
+    Q_PROPERTY(bool activeIsUnread READ activeIsUnread NOTIFY activeUnreadChanged)
+    Q_PROPERTY(bool activeIsStarred READ activeIsStarred NOTIFY activeStarredChanged)
 
 public:
     enum Roles {
@@ -65,6 +76,18 @@ public:
     bool continuousFlow() const;
     int autoFullContentRevision() const { return m_autoFullContentRevision; }
 
+    bool hasActiveArticle() const { return m_hasActiveArticle; }
+    qint64 activeArticleId() const { return m_hasActiveArticle ? m_activeArticle.id : -1; }
+    qint64 activeFeedId() const { return m_hasActiveArticle ? m_activeArticle.feedId : -1; }
+    QString activeTitle() const { return m_hasActiveArticle ? m_activeArticle.title : QString(); }
+    QString activeContent() const { return (m_hasActiveArticle && m_activeContentLoaded) ? m_activeContent : QString(); }
+    QString activeFeedTitle() const { return m_hasActiveArticle ? m_activeArticle.feedTitle : QString(); }
+    QString activeAuthor() const { return m_hasActiveArticle ? m_activeArticle.author : QString(); }
+    QDateTime activePublishedAt() const { return m_hasActiveArticle ? m_activeArticle.publishedAt : QDateTime(); }
+    QString activeUrl() const { return m_hasActiveArticle ? m_activeArticle.url : QString(); }
+    bool activeIsUnread() const { return m_hasActiveArticle && m_activeArticle.status == ArticleStatus::Unread; }
+    bool activeIsStarred() const { return m_hasActiveArticle && m_activeArticle.starred; }
+
 public slots:
     void refresh(bool forceReset = false);
     void onArticleContentUpdated(qint64 id);
@@ -82,6 +105,10 @@ public slots:
     Q_INVOKABLE void toggleContinuousFlow();
     Q_INVOKABLE bool isAutoFullContentFeed(qint64 feedId) const;
     Q_INVOKABLE void toggleAutoFullContentFeed(qint64 feedId);
+    Q_INVOKABLE void selectArticle(int row, bool loadContent = true);
+    Q_INVOKABLE void selectArticleById(qint64 id, bool loadContent = true);
+    Q_INVOKABLE void hydrateActiveContent();
+    Q_INVOKABLE void clearActiveArticle();
     Q_INVOKABLE QVariantMap get(int row) const;
     Q_INVOKABLE QVariantMap getMetadata(int row) const;
     Q_INVOKABLE QVariantMap getById(qint64 id) const;
@@ -97,15 +124,25 @@ signals:
     void continuousFlowChanged();
     void bulkMarkedRead(int count);
     void autoFullContentFeedsChanged();
+    void activeArticleChanged();
+    void activeContentChanged();
+    void activeUnreadChanged();
+    void activeStarredChanged();
 
 private:
     void applyBulkMarkRead(const QList<qint64>& unreadIds);
     QString resolveContent(const Article& article) const;
+    void applyActiveArticle(const Article& article, bool loadContent);
+    void syncActiveArticle();
 
     SyncEngine *m_syncEngine{nullptr};
     DatabaseManager *m_db{nullptr};
     QList<Article> m_articles;
     mutable QCache<qint64, QString> m_contentCache{64};
+    bool m_hasActiveArticle = false;
+    bool m_activeContentLoaded = false;
+    Article m_activeArticle;
+    QString m_activeContent;
     qint64 m_currentFeedId = -1; // -1 for "All Articles"
     qint64 m_currentCategoryId = -1;
     QString m_filterMode = QStringLiteral("all"); // "all", "unread", or "starred"
