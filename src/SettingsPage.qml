@@ -62,6 +62,7 @@ QQC2.Dialog {
         rightPadding: 0
         QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
         QQC2.ScrollBar.vertical: KirifluxScrollBar {
+            id: pageScrollBar
             parent: pageScroll
             x: pageScroll.mirrored ? 0 : pageScroll.width - width
             y: pageScroll.topPadding
@@ -72,6 +73,15 @@ QQC2.Dialog {
         ColumnLayout {
             width: pageScroll.availableWidth
             spacing: 0
+
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                blocking: false
+                onWheel: (event) => {
+                    event.accepted = false;
+                    pageScrollBar.reveal();
+                }
+            }
             
             Item { Layout.fillWidth: true; Layout.preferredHeight: Kirigami.Units.largeSpacing }
             

@@ -208,6 +208,7 @@ Item {
         rightPadding: 0
         QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
         QQC2.ScrollBar.vertical: KirifluxScrollBar {
+            id: flowScrollBar
             parent: flowScroll
             x: flowScroll.mirrored ? 0 : flowScroll.width - width
             y: flowScroll.topPadding
@@ -220,7 +221,10 @@ Item {
             for (let i = 0; i < flowScroll.resources.length; ++i) {
                 let r = flowScroll.resources[i];
                 if (r && typeof r.wheel === "function") {
-                    r.wheel.connect(function() { flowRoot.markUserScrolled(); });
+                    r.wheel.connect(function() {
+                        flowRoot.markUserScrolled();
+                        flowScrollBar.reveal();
+                    });
                 }
             }
         }
@@ -317,6 +321,7 @@ Item {
                 onWheel: (event) => {
                     event.accepted = false;
                     flowRoot.markUserScrolled();
+                    flowScrollBar.reveal();
                 }
             }
 

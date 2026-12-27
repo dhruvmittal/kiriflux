@@ -247,6 +247,7 @@ Kirigami.Page {
             rightPadding: 0
             QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
             QQC2.ScrollBar.vertical: KirifluxScrollBar {
+                id: listScrollBar
                 parent: listScroll
                 x: listScroll.mirrored ? 0 : listScroll.width - width
                 y: listScroll.topPadding
@@ -257,7 +258,10 @@ Kirigami.Page {
                 for (let i = 0; i < listScroll.resources.length; ++i) {
                     let r = listScroll.resources[i];
                     if (r && typeof r.wheel === "function") {
-                        r.wheel.connect(function() { articleListView.markUserScrolled(); });
+                        r.wheel.connect(function() {
+                            articleListView.markUserScrolled();
+                            listScrollBar.reveal();
+                        });
                     }
                 }
             }
@@ -348,6 +352,7 @@ Kirigami.Page {
                     onWheel: (event) => {
                         event.accepted = false;
                         articleListView.markUserScrolled();
+                        listScrollBar.reveal();
                     }
                 }
 

@@ -6,11 +6,27 @@ import org.kde.kirigami as Kirigami
 QQC2.ScrollBar {
     id: control
 
+    property bool wheelRevealed: false
+
+    function reveal() {
+        if (control.size < 1.0) {
+            control.wheelRevealed = true;
+            hideTimer.restart();
+        }
+    }
+
     policy: QQC2.ScrollBar.AsNeeded
     hoverEnabled: true
     implicitWidth: 12
     minimumSize: 0.06
     padding: 0
+
+    Timer {
+        id: hideTimer
+        interval: 900
+        repeat: false
+        onTriggered: control.wheelRevealed = false
+    }
 
     background: Item {}
 
@@ -29,7 +45,7 @@ QQC2.ScrollBar {
             anchors.bottomMargin: 3
             radius: width / 2
             visible: control.size < 1.0
-            opacity: (control.size < 1.0 && (control.active || control.hovered || control.pressed)) ? 1.0 : 0.0
+            opacity: (control.size < 1.0 && (control.wheelRevealed || control.hovered || control.pressed)) ? 1.0 : 0.0
             color: control.pressed
                 ? Kirigami.Theme.highlightColor
                 : Qt.rgba(

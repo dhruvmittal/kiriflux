@@ -10,12 +10,22 @@ QQC2.ScrollView {
     rightPadding: 0
     QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
     QQC2.ScrollBar.vertical: KirifluxScrollBar {
+        id: readerScrollBar
         parent: readerScroll
         x: readerScroll.mirrored ? 0 : readerScroll.width - width
         y: readerScroll.topPadding
         height: readerScroll.availableHeight
     }
     contentWidth: availableWidth
+
+    WheelHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        blocking: false
+        onWheel: (event) => {
+            event.accepted = false;
+            readerScrollBar.reveal();
+        }
+    }
 
     property var articleId: null
     property string articleTitle: ""

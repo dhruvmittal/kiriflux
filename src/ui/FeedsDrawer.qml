@@ -132,7 +132,18 @@ Kirigami.GlobalDrawer {
         model: App.sidebarModel
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        QQC2.ScrollBar.vertical: KirifluxScrollBar {}
+        QQC2.ScrollBar.vertical: KirifluxScrollBar {
+            id: sidebarScrollBar
+        }
+
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            blocking: false
+            onWheel: (event) => {
+                event.accepted = false;
+                sidebarScrollBar.reveal();
+            }
+        }
 
         delegate: Item {
             id: rowRoot
