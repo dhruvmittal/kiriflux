@@ -3,6 +3,8 @@
 set(kiriflux_core_SRCS
     AppController.cpp
     DatabaseManager.cpp
+    DatabaseManager_Articles.cpp
+    DatabaseManager_Sync.cpp
     MinifluxClient.cpp
     OutboxPusher.cpp
     SyncEngine.cpp

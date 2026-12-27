@@ -23,13 +23,13 @@ static std::optional<bool> findScopeOverride(const QStringList& scopes, const QS
     return std::nullopt;
 }
 
-static bool resolveContinuousFlowScope(const QStringList& scopes, qint64 feedId, qint64 categoryId,
+static bool resolveContinuousFlowScope(DatabaseManager *db, const QStringList& scopes, qint64 feedId, qint64 categoryId,
                                        QString& outPrefix, bool& outInheritedDefault)
 {
     const bool allEffective = findScopeOverride(scopes, QStringLiteral("all")).value_or(false);
     if (feedId != -1) {
         outPrefix = QStringLiteral("f:%1").arg(feedId);
-        const qint64 catId = DatabaseManager::instance().getFeedCategoryId(feedId);
+        const qint64 catId = db->getFeedCategoryId(feedId);
         outInheritedDefault = (catId > 0)
             ? findScopeOverride(scopes, QStringLiteral("c:%1").arg(catId)).value_or(allEffective)
             : allEffective;
@@ -97,14 +97,15 @@ QString ArticleListModel::resolveContent(const Article& article) const
     if (const QString *cached = m_contentCache.object(article.id)) {
         return *cached;
     }
-    const QString content = DatabaseManager::instance().getArticleContent(article.id);
+    const QString content = m_db->getArticleContent(article.id);
     m_contentCache.insert(article.id, new QString(content));
     return content;
 }
 
-ArticleListModel::ArticleListModel(SyncEngine *syncEngine, QObject *parent)
+ArticleListModel::ArticleListModel(SyncEngine *syncEngine, DatabaseManager *db, QObject *parent)
     : QAbstractListModel(parent)
     , m_syncEngine(syncEngine)
+    , m_db(db ? db : &DatabaseManager::instance())
 {
     const QString savedMode = Settings::self()->filterMode();
     if (savedMode == QLatin1String("unread") || savedMode == QLatin1String("starred")) {
@@ -150,7 +151,7 @@ void ArticleListModel::fetchMore(const QModelIndex &parent)
     bool starred = false;
     decodeFilterMode(m_filterMode, status, starred);
 
-    QList<Article> moreArticles = DatabaseManager::instance().getArticles(
+    QList<Article> moreArticles = m_db->getArticles(
         m_currentFeedId, m_currentCategoryId, status, starred, batchSize, offset, m_searchQuery, /*includeContent=*/false);
 
     if (moreArticles.isEmpty()) return;
@@ -201,7 +202,7 @@ void ArticleListModel::markArticlesAsReadByIds(const QList<qint64>& ids, bool re
 {
     if (ids.isEmpty()) return;
 
-    DatabaseManager::instance().markArticlesAsRead(ids, read);
+    m_db->markArticlesAsRead(ids, read);
 
     if (m_syncEngine) {
         m_syncEngine->schedulePush();
@@ -259,9 +260,9 @@ void ArticleListModel::setSearchQuery(const QString &query)
 QString ArticleListModel::currentName() const
 {
     if (m_currentFeedId != -1) {
-        return DatabaseManager::instance().getFeedTitle(m_currentFeedId);
+        return m_db->getFeedTitle(m_currentFeedId);
     } else if (m_currentCategoryId != -1) {
-        return DatabaseManager::instance().getCategoryTitle(m_currentCategoryId);
+        return m_db->getCategoryTitle(m_currentCategoryId);
     }
     return i18n("All Articles");
 }
@@ -270,7 +271,7 @@ bool ArticleListModel::continuousFlow() const
 {
     QString prefix;
     bool inheritedDefault = false;
-    return resolveContinuousFlowScope(Settings::self()->continuousFlowScopes(),
+    return resolveContinuousFlowScope(m_db, Settings::self()->continuousFlowScopes(),
                                       m_currentFeedId, m_currentCategoryId,
                                       prefix, inheritedDefault);
 }
@@ -280,7 +281,7 @@ void ArticleListModel::toggleContinuousFlow()
     QStringList scopes = Settings::self()->continuousFlowScopes();
     QString prefix;
     bool inheritedDefault = false;
-    const bool current = resolveContinuousFlowScope(scopes,
+    const bool current = resolveContinuousFlowScope(m_db, scopes,
                                                     m_currentFeedId, m_currentCategoryId,
                                                     prefix, inheritedDefault);
     const bool next = !current;
@@ -307,7 +308,7 @@ void ArticleListModel::markOlderThanDays(int days)
 {
     const bool starredOnly = (m_filterMode == QLatin1String("starred"));
     const QDateTime cutoff = (days > 0) ? QDateTime::currentDateTimeUtc().addDays(-days) : QDateTime();
-    const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(m_currentFeedId, m_currentCategoryId, starredOnly, cutoff, m_searchQuery);
+    const QList<qint64> dbUnreadIds = m_db->getUnreadArticleIds(m_currentFeedId, m_currentCategoryId, starredOnly, cutoff, m_searchQuery);
 
     QSet<qint64> unreadSet(dbUnreadIds.begin(), dbUnreadIds.end());
     for (const auto& a : m_articles) {
@@ -326,7 +327,7 @@ void ArticleListModel::markOlderThanDays(int days)
 void ArticleListModel::markScopeOlderThanDays(qint64 feedId, qint64 categoryId, int days)
 {
     const QDateTime cutoff = (days > 0) ? QDateTime::currentDateTimeUtc().addDays(-days) : QDateTime();
-    const QList<qint64> dbUnreadIds = DatabaseManager::instance().getUnreadArticleIds(feedId, categoryId, false, cutoff);
+    const QList<qint64> dbUnreadIds = m_db->getUnreadArticleIds(feedId, categoryId, false, cutoff);
     if (dbUnreadIds.isEmpty()) return;
 
     applyBulkMarkRead(dbUnreadIds);
@@ -334,7 +335,7 @@ void ArticleListModel::markScopeOlderThanDays(qint64 feedId, qint64 categoryId, 
 
 void ArticleListModel::applyBulkMarkRead(const QList<qint64>& unreadIds)
 {
-    DatabaseManager::instance().markArticlesAsRead(unreadIds, true);
+    m_db->markArticlesAsRead(unreadIds, true);
     if (m_syncEngine) {
         m_syncEngine->schedulePush();
     }
@@ -349,7 +350,7 @@ void ArticleListModel::applyBulkMarkRead(const QList<qint64>& unreadIds)
     }
 
     if (Settings::self()->lazyLoadingEnabled() && m_filterMode == QLatin1String("unread")) {
-        m_totalAvailableCount = DatabaseManager::instance().countArticles(m_currentFeedId, m_currentCategoryId, ArticleStatus::Unread, false, m_searchQuery);
+        m_totalAvailableCount = m_db->countArticles(m_currentFeedId, m_currentCategoryId, ArticleStatus::Unread, false, m_searchQuery);
     }
 
     QList<qint64> realIds;
@@ -417,7 +418,7 @@ void ArticleListModel::toggleStarredById(qint64 id)
     }
     
     if (!foundInModel) {
-        auto article = DatabaseManager::instance().getArticleById(id);
+        auto article = m_db->getArticleById(id);
         if (article) {
             currentStarred = article->starred;
         } else {
@@ -426,7 +427,7 @@ void ArticleListModel::toggleStarredById(qint64 id)
     }
     
     bool nextStarred = !currentStarred;
-    DatabaseManager::instance().toggleStar(id, nextStarred);
+    m_db->toggleStar(id, nextStarred);
     if (m_syncEngine) {
         m_syncEngine->schedulePush();
     }
@@ -443,7 +444,7 @@ void ArticleListModel::onArticleContentUpdated(qint64 id)
     m_contentCache.remove(id);
     for (int i = 0; i < m_articles.count(); ++i) {
         if (m_articles.at(i).id == id) {
-            auto article = DatabaseManager::instance().getArticleById(id);
+            auto article = m_db->getArticleById(id);
             if (article) {
                 m_contentCache.insert(id, new QString(article->content));
                 article->content.clear();
@@ -470,12 +471,12 @@ void ArticleListModel::onFeedIconUpdated(qint64 feedId)
 void ArticleListModel::refresh(bool forceReset)
 {
     bool selectionPruned = false;
-    if (m_currentFeedId != -1 && DatabaseManager::instance().getFeedTitle(m_currentFeedId).isEmpty()) {
+    if (m_currentFeedId != -1 && m_db->getFeedTitle(m_currentFeedId).isEmpty()) {
         m_currentFeedId = -1;
         selectionPruned = true;
         emit currentFeedIdChanged();
     }
-    if (m_currentCategoryId != -1 && DatabaseManager::instance().getCategoryTitle(m_currentCategoryId).isEmpty()) {
+    if (m_currentCategoryId != -1 && m_db->getCategoryTitle(m_currentCategoryId).isEmpty()) {
         m_currentCategoryId = -1;
         selectionPruned = true;
         emit currentCategoryIdChanged();
@@ -496,12 +497,12 @@ void ArticleListModel::refresh(bool forceReset)
     
     if (lazy) {
         limit = (forceReset || m_articles.isEmpty()) ? batchSize : (m_articles.size() + batchSize);
-        m_totalAvailableCount = DatabaseManager::instance().countArticles(m_currentFeedId, m_currentCategoryId, status, starred, m_searchQuery);
+        m_totalAvailableCount = m_db->countArticles(m_currentFeedId, m_currentCategoryId, status, starred, m_searchQuery);
     } else {
         m_totalAvailableCount = -1;
     }
 
-    QList<Article> newArticles = DatabaseManager::instance().getArticles(
+    QList<Article> newArticles = m_db->getArticles(
         m_currentFeedId, m_currentCategoryId, status, starred, limit, 0, m_searchQuery, /*includeContent=*/false);
 
     if (forceReset || m_articles.isEmpty()) {
@@ -713,7 +714,7 @@ QVariantMap ArticleListModel::getById(qint64 id) const
         }
     }
     
-    auto article = DatabaseManager::instance().getArticleById(id);
+    auto article = m_db->getArticleById(id);
     if (article) {
         return articleToMap(*article);
     }

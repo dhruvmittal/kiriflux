@@ -18,6 +18,7 @@
 #include "KirifluxImageProvider.h"
 #include "core/AppController.h"
 #include "core/KirifluxLogging.h"
+#include "core/NetworkManager.h"
 
 int main(int argc, char *argv[])
 {
@@ -69,7 +70,8 @@ int main(int argc, char *argv[])
 
     // 6. QML Engine Setup
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("kiriflux"), new KirifluxImageProvider());
+    engine.addImageProvider(QStringLiteral("kiriflux"),
+                            new KirifluxImageProvider(appController.databaseManager(), &NetworkManager::instance()));
     KLocalization::setupLocalizedContext(&engine);
     
     // Register context properties via AppController

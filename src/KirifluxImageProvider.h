@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <QQuickAsyncImageProvider>
 #include <QImage>
+#include <QPointer>
+#include <QQuickAsyncImageProvider>
 #include <memory>
+
+class DatabaseManager;
+class NetworkManager;
 
 class KirifluxImageResponse : public QQuickImageResponse
 {
     Q_OBJECT
 public:
-    KirifluxImageResponse(const QString& id, const QSize& requestedSize);
+    KirifluxImageResponse(const QString& id,
+                          const QSize& requestedSize,
+                          QPointer<DatabaseManager> db = {},
+                          QPointer<NetworkManager> networkManager = {});
     ~KirifluxImageResponse() override;
 
     QQuickTextureFactory *textureFactory() const override;
@@ -28,5 +35,11 @@ private:
 class KirifluxImageProvider : public QQuickAsyncImageProvider
 {
 public:
+    explicit KirifluxImageProvider(DatabaseManager *db = nullptr, NetworkManager *networkManager = nullptr);
+
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
+
+private:
+    QPointer<DatabaseManager> m_db;
+    QPointer<NetworkManager> m_networkManager;
 };

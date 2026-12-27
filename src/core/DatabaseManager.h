@@ -66,6 +66,10 @@ class DatabaseManager : public QObject
     Q_OBJECT
 public:
     static DatabaseManager& instance();
+    explicit DatabaseManager(QObject *parent = nullptr);
+    ~DatabaseManager() override;
+
+    QString connectionName() const { return m_connectionName; }
 
     bool init();
     bool initWithPath(const QString &dbPath);
@@ -118,11 +122,9 @@ signals:
     void unreadCountsChanged();
 
 private:
-    explicit DatabaseManager(QObject *parent = nullptr);
-    ~DatabaseManager() override;
-    
     QSqlDatabase getDb() const;
     void closeDb();
 
     QString m_dbPath;
+    QString m_connectionName;
 };

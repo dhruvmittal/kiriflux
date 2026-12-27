@@ -91,12 +91,19 @@ struct KirifluxImageResponse::State
     bool completed = false;
     KirifluxImageResponse *response = nullptr; // guarded by mutex; cleared in ~KirifluxImageResponse()
     QPointer<QNetworkReply> reply;             // ONLY touched on the main thread
+    QPointer<DatabaseManager> db;              // ONLY touched on the main thread
+    QPointer<NetworkManager> networkManager;   // ONLY touched on the main thread
 };
 
-KirifluxImageResponse::KirifluxImageResponse(const QString& id, const QSize& requestedSize)
+KirifluxImageResponse::KirifluxImageResponse(const QString& id,
+                                             const QSize& requestedSize,
+                                             QPointer<DatabaseManager> db,
+                                             QPointer<NetworkManager> networkManager)
     : m_state(std::make_shared<State>())
 {
     m_state->response = this;
+    m_state->db = std::move(db);
+    m_state->networkManager = std::move(networkManager);
 
     QObject *app = QCoreApplication::instance();
     if (app && !QCoreApplication::closingDown()) {
@@ -229,7 +236,8 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
             }
         }
 
-        const QString data = DatabaseManager::instance().getFeedIconData(feedId);
+        DatabaseManager *db = state->db ? state->db.data() : &DatabaseManager::instance();
+        const QString data = db->getFeedIconData(feedId);
         if (data.isEmpty()) {
             completeState(state, {}, QStringLiteral("No icon cached for feed"));
             return;
@@ -300,7 +308,8 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
         request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
         request.setTransferTimeout(60000);
 
-        QNetworkReply *reply = NetworkManager::instance().nam()->get(request);
+        NetworkManager *nm = state->networkManager ? state->networkManager.data() : &NetworkManager::instance();
+        QNetworkReply *reply = nm->nam()->get(request);
         state->reply = reply;
 
         // Connect with reply as context so readAll()/deleteLater() execute strictly on the main thread.
@@ -360,7 +369,13 @@ void KirifluxImageResponse::startOnMainThread(const std::shared_ptr<State>& stat
     completeState(state, {}, QStringLiteral("Unknown image provider route"));
 }
 
+KirifluxImageProvider::KirifluxImageProvider(DatabaseManager *db, NetworkManager *networkManager)
+    : m_db(db ? db : &DatabaseManager::instance())
+    , m_networkManager(networkManager ? networkManager : &NetworkManager::instance())
+{
+}
+
 QQuickImageResponse *KirifluxImageProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
-    return new KirifluxImageResponse(id, requestedSize);
+    return new KirifluxImageResponse(id, requestedSize, m_db, m_networkManager);
 }

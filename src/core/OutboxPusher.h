@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <functional>
+#include "DatabaseManager.h"
 #include "MinifluxClient.h"
 
 class OutboxPusher : public QObject
@@ -16,7 +17,9 @@ class OutboxPusher : public QObject
     Q_OBJECT
 
 public:
-    explicit OutboxPusher(MinifluxClient *client, QObject *parent = nullptr);
+    explicit OutboxPusher(MinifluxClient *client,
+                          DatabaseManager *db = &DatabaseManager::instance(),
+                          QObject *parent = nullptr);
     ~OutboxPusher() override;
 
     void schedulePush();
@@ -56,6 +59,7 @@ private:
     void resetInFlightState();
 
     MinifluxClient *m_client = nullptr;
+    DatabaseManager *m_db = nullptr;
     QTimer *m_pushDebounceTimer = nullptr;
 
     quint64 m_pushGen = 0;

@@ -34,6 +34,7 @@ private slots:
     void testFts5SearchAndSync();
     void testUnreadArticleIdsOlderThan();
     void testUnreadCountsByCategoryAndOptimize();
+    void testIsolatedInstances();
 
 private:
     QTemporaryDir m_tempDir;
@@ -63,7 +64,7 @@ void DatabaseManagerTest::testInit()
 {
     QVERIFY(DatabaseManager::instance().getAllFeeds().isEmpty());
 
-    QSqlDatabase db = QSqlDatabase::database(QStringLiteral("kiriflux_main"));
+    QSqlDatabase db = QSqlDatabase::database(DatabaseManager::instance().connectionName());
     QVERIFY(db.connectOptions().contains(QStringLiteral("QSQLITE_BUSY_TIMEOUT=5000")));
 
     QSqlQuery query(db);
@@ -115,7 +116,7 @@ void DatabaseManagerTest::testV2ToV3Migration()
 
     QVERIFY(DatabaseManager::instance().initWithPath(v2Path));
 
-    QSqlQuery query(QSqlDatabase::database(QStringLiteral("kiriflux_main")));
+    QSqlQuery query(QSqlDatabase::database(DatabaseManager::instance().connectionName()));
     QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
     QVERIFY(query.next());
     QCOMPARE(query.value(0).toInt(), 5);
@@ -188,7 +189,7 @@ void DatabaseManagerTest::testV4ToV5Migration()
 
     QVERIFY(DatabaseManager::instance().initWithPath(v4Path));
 
-    QSqlDatabase db = QSqlDatabase::database(QStringLiteral("kiriflux_main"));
+    QSqlDatabase db = QSqlDatabase::database(DatabaseManager::instance().connectionName());
     QSqlQuery query(db);
     QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
     QVERIFY(query.next());
@@ -920,13 +921,35 @@ void DatabaseManagerTest::testUnreadCountsByCategoryAndOptimize()
 
     // Verify auto_vacuum = INCREMENTAL on disk DB and optimizeDatabase() runs both paths cleanly
     DatabaseManager::instance().optimizeDatabase();
-    QSqlQuery avQuery(QSqlDatabase::database(QStringLiteral("kiriflux_main")));
+    QSqlQuery avQuery(QSqlDatabase::database(DatabaseManager::instance().connectionName()));
     QVERIFY(avQuery.exec(QStringLiteral("PRAGMA auto_vacuum")));
     QVERIFY(avQuery.next());
     QCOMPARE(avQuery.value(0).toInt(), 2);
 
     DatabaseManager::instance().optimizeDatabase();
     QCOMPARE(DatabaseManager::instance().countArticles(-1, -1, ArticleStatus::All), 5);
+}
+
+void DatabaseManagerTest::testIsolatedInstances()
+{
+    DatabaseManager dbA;
+    DatabaseManager dbB;
+    QVERIFY(dbA.connectionName() != dbB.connectionName());
+    QVERIFY(dbA.initWithPath(QStringLiteral(":memory:")));
+    QVERIFY(dbB.initWithPath(QStringLiteral(":memory:")));
+    dbA.clearAllData();
+    dbB.clearAllData();
+
+    dbA.saveCategories({{1, QStringLiteral("OnlyInA"), 0}});
+    dbB.saveCategories({{2, QStringLiteral("OnlyInB"), 0}});
+
+    QCOMPARE(dbA.getAllCategories().size(), 1);
+    QCOMPARE(dbA.getCategoryTitle(1), QStringLiteral("OnlyInA"));
+    QVERIFY(dbA.getCategoryTitle(2).isEmpty());
+
+    QCOMPARE(dbB.getAllCategories().size(), 1);
+    QCOMPARE(dbB.getCategoryTitle(2), QStringLiteral("OnlyInB"));
+    QVERIFY(dbB.getCategoryTitle(1).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(DatabaseManagerTest)

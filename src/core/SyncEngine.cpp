@@ -66,10 +66,11 @@ bool hasMeaningfulHtmlContent(const QString& html)
 
 } // namespace
 
-SyncEngine::SyncEngine(QObject *parent)
+SyncEngine::SyncEngine(DatabaseManager *db, QObject *parent)
     : QObject(parent)
+    , m_db(db ? db : &DatabaseManager::instance())
     , m_client(new MinifluxClient(this))
-    , m_outboxPusher(new OutboxPusher(m_client, this))
+    , m_outboxPusher(new OutboxPusher(m_client, m_db, this))
     , m_syncTimer(new QTimer(this))
     , m_errorThrottleTimer(new QTimer(this))
 {
@@ -159,7 +160,7 @@ QList<QUrl> SyncEngine::extractImageUrls(const QString& html, const QUrl& baseUr
 
 QString SyncEngine::lastSyncTimeText() const
 {
-    const QString iso = DatabaseManager::instance().getSyncState(QStringLiteral("last_sync_time"));
+    const QString iso = m_db->getSyncState(QStringLiteral("last_sync_time"));
     if (iso.isEmpty()) {
         return tr("Never");
     }
@@ -259,7 +260,7 @@ void SyncEngine::onSettingsSaved(const QString& prevUrl, const QString& prevKey)
     cancelSync();
     if (urlChanged) {
         cancelPush();
-        DatabaseManager::instance().clearAllData();
+        m_db->clearAllData();
     }
 
     if (!newUrl.isEmpty() && !newKey.isEmpty()) {
@@ -297,9 +298,9 @@ void SyncEngine::resetAndResync()
         syncGen, apiUrl, apiKey,
         [this, syncGen](const QList<Category>& categories, const QList<Feed>& feeds) {
             // Auth succeeded; now safely wipe local cache and bootstrap fresh.
-            DatabaseManager::instance().clearAllData();
-            DatabaseManager::instance().saveCategories(categories, true);
-            DatabaseManager::instance().saveFeeds(feeds, true);
+            m_db->clearAllData();
+            m_db->saveCategories(categories, true);
+            m_db->saveFeeds(feeds, true);
             m_hasChanges = true;
             startBootstrap(syncGen);
         });
@@ -320,12 +321,12 @@ void SyncEngine::performSync()
         return;
     }
 
-    const QString savedAccountUrl = DatabaseManager::instance().getSyncState(QStringLiteral("account_url"));
+    const QString savedAccountUrl = m_db->getSyncState(QStringLiteral("account_url"));
     const QString currentNormalizedUrl = normalizeApiUrl(apiUrl);
     if (!savedAccountUrl.isEmpty() && savedAccountUrl != currentNormalizedUrl) {
         qCInfo(KIRIFLUX_SYNC) << "Account URL changed from" << savedAccountUrl << "to" << currentNormalizedUrl << "; resetting local cache.";
         cancelPush();
-        DatabaseManager::instance().clearAllData();
+        m_db->clearAllData();
     }
 
     m_outboxPusher->stopDebounce();
@@ -339,7 +340,7 @@ void SyncEngine::performSync()
         return;
     }
 
-    if (!DatabaseManager::instance().getPendingActions().isEmpty()) {
+    if (!m_db->getPendingActions().isEmpty()) {
         setState(SyncState::PushingOutbox);
         emit syncStarted();
         m_outboxPusher->startPush(/*isSyncPhase=*/true, syncGen);
@@ -363,7 +364,7 @@ void SyncEngine::handlePushCompleted(bool isSyncPhase, quint64 syncGen, bool had
     }
 
     if (m_state == SyncState::WaitingForPush) {
-        if (!DatabaseManager::instance().getPendingActions().isEmpty()) {
+        if (!m_db->getPendingActions().isEmpty()) {
             setState(SyncState::PushingOutbox);
             m_outboxPusher->startPush(/*isSyncPhase=*/true, m_syncGen);
         } else {
@@ -464,10 +465,10 @@ void SyncEngine::startPullPhase(quint64 syncGen)
     fetchCategoriesAndFeeds(
         syncGen, apiUrl, apiKey,
         [this, syncGen](const QList<Category>& categories, const QList<Feed>& feeds) {
-            DatabaseManager::instance().saveCategories(categories, /*pruneMissing=*/true);
-            DatabaseManager::instance().saveFeeds(feeds, /*pruneMissing=*/true);
+            m_db->saveCategories(categories, /*pruneMissing=*/true);
+            m_db->saveFeeds(feeds, /*pruneMissing=*/true);
 
-            const qint64 cursor = DatabaseManager::instance().getSyncState(QStringLiteral("sync_cursor")).toLongLong();
+            const qint64 cursor = m_db->getSyncState(QStringLiteral("sync_cursor")).toLongLong();
             if (cursor <= 0) {
                 startBootstrap(syncGen);
             } else {
@@ -521,7 +522,7 @@ void SyncEngine::fetchBootstrapUnreadPage(quint64 syncGen, qint64 afterEntryId)
                 }
             }
             if (!page.entries.isEmpty()) {
-                if (DatabaseManager::instance().saveArticles(page.entries, /*skipNewRead=*/false)) {
+                if (m_db->saveArticles(page.entries, /*skipNewRead=*/false)) {
                     m_hasChanges = true;
                 }
             }
@@ -572,22 +573,22 @@ void SyncEngine::fetchBootstrapStarredPage(quint64 syncGen, qint64 afterEntryId)
                 }
             }
             if (!page.entries.isEmpty()) {
-                if (DatabaseManager::instance().saveArticles(page.entries, /*skipNewRead=*/false)) {
+                if (m_db->saveArticles(page.entries, /*skipNewRead=*/false)) {
                     m_hasChanges = true;
                 }
             }
 
             if (page.entries.isEmpty() || page.entries.size() < m_pageLimit || page.maxEntryId <= afterEntryId) {
-                if (DatabaseManager::instance().reconcileUnreadIds(m_bootstrapUnreadIds)) {
+                if (m_db->reconcileUnreadIds(m_bootstrapUnreadIds)) {
                     m_hasChanges = true;
                 }
-                if (DatabaseManager::instance().reconcileStarredIds(m_bootstrapStarredIds)) {
+                if (m_db->reconcileStarredIds(m_bootstrapStarredIds)) {
                     m_hasChanges = true;
                 }
 
                 const qint64 nextCursor = qMax<qint64>(1, m_syncStartServerEpoch - 5);
-                DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QString::number(nextCursor));
-                DatabaseManager::instance().setSyncState(QStringLiteral("account_url"), normalizeApiUrl(apiUrl));
+                m_db->setSyncState(QStringLiteral("sync_cursor"), QString::number(nextCursor));
+                m_db->setSyncState(QStringLiteral("account_url"), normalizeApiUrl(apiUrl));
 
                 completeSyncSuccess();
             } else {
@@ -683,15 +684,15 @@ void SyncEngine::handleDeltaPageResult(quint64 syncGen, qint64 cursor, const Ent
     }
 
     if (!page.entries.isEmpty()) {
-        if (DatabaseManager::instance().saveArticles(page.entries, /*skipNewRead=*/true)) {
+        if (m_db->saveArticles(page.entries, /*skipNewRead=*/true)) {
             m_hasChanges = true;
         }
     }
 
     if (page.entries.isEmpty() || page.entries.size() < m_pageLimit || page.maxEntryId <= m_deltaLastId) {
         const qint64 nextCursor = qMax<qint64>(1, m_syncStartServerEpoch - 5);
-        DatabaseManager::instance().setSyncState(QStringLiteral("sync_cursor"), QString::number(nextCursor));
-        DatabaseManager::instance().setSyncState(QStringLiteral("account_url"), normalizeApiUrl(Settings::self()->apiUrl()));
+        m_db->setSyncState(QStringLiteral("sync_cursor"), QString::number(nextCursor));
+        m_db->setSyncState(QStringLiteral("account_url"), normalizeApiUrl(Settings::self()->apiUrl()));
         startPhase3Verify(syncGen);
     } else {
         m_deltaLastId = page.maxEntryId;
@@ -724,9 +725,9 @@ void SyncEngine::startPhase3Verify(quint64 syncGen)
                 return;
             }
 
-            const QList<Feed> localFeeds = DatabaseManager::instance().getAllFeeds();
-            const QHash<qint64, int> localUnreadByFeed = DatabaseManager::instance().getUnreadCountsByFeed();
-            const QSet<qint64> pendingFeedIds = DatabaseManager::instance().getFeedIdsWithPendingActions();
+            const QList<Feed> localFeeds = m_db->getAllFeeds();
+            const QHash<qint64, int> localUnreadByFeed = m_db->getUnreadCountsByFeed();
+            const QSet<qint64> pendingFeedIds = m_db->getFeedIdsWithPendingActions();
 
             QSet<qint64> allFeedIdSet;
             for (const auto& feed : localFeeds) {
@@ -754,7 +755,7 @@ void SyncEngine::startPhase3Verify(quint64 syncGen)
                     continue;
                 }
                 if (serverUnread == 0 && localUnread > 0) {
-                    if (DatabaseManager::instance().reconcileUnreadIds({}, feedId)) {
+                    if (m_db->reconcileUnreadIds({}, feedId)) {
                         m_hasChanges = true;
                     }
                 } else if (serverUnread > 0) {
@@ -823,13 +824,13 @@ void SyncEngine::fetchFeedRepairPage(quint64 syncGen, qint64 feedId, qint64 afte
                 }
             }
             if (!page.entries.isEmpty()) {
-                if (DatabaseManager::instance().saveArticles(page.entries, /*skipNewRead=*/false)) {
+                if (m_db->saveArticles(page.entries, /*skipNewRead=*/false)) {
                     m_hasChanges = true;
                 }
             }
 
             if (page.entries.isEmpty() || page.entries.size() < m_pageLimit || page.maxEntryId <= afterEntryId) {
-                if (DatabaseManager::instance().reconcileUnreadIds(feedUnreadIds, feedId)) {
+                if (m_db->reconcileUnreadIds(feedUnreadIds, feedId)) {
                     m_hasChanges = true;
                 }
                 repairNextFeed(syncGen, std::move(remainingFeeds));
@@ -845,7 +846,7 @@ void SyncEngine::completeSyncSuccess()
     const bool wasManual = m_isManualSync;
     const bool hadChanges = m_hasChanges;
 
-    DatabaseManager::instance().setSyncState(
+    m_db->setSyncState(
         QStringLiteral("last_sync_time"),
         QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
@@ -864,7 +865,7 @@ void SyncEngine::completeSyncSuccess()
     auto *ni = QNetworkInformation::instance();
     const bool isMetered = (ni && ni->isMetered());
     if (hadChanges && !isMetered && Settings::self()->preFetchImages() && Settings::self()->useReaderMode()) {
-        const QList<Article> recentUnread = DatabaseManager::instance().getArticles(
+        const QList<Article> recentUnread = m_db->getArticles(
             -1, -1, ArticleStatus::Unread, false, 20, 0);
         prefetchImages(recentUnread);
     }
@@ -922,7 +923,7 @@ void SyncEngine::prefetchImages(const QList<Article>& articles)
 
 void SyncEngine::fetchMissingFeedIcons()
 {
-    const QList<qint64> missingIds = DatabaseManager::instance().getFeedIdsMissingIcons();
+    const QList<qint64> missingIds = m_db->getFeedIdsMissingIcons();
     for (qint64 id : missingIds) {
         if (!m_pendingIconFeedIds.contains(id)
             && !m_inFlightIconFeedIds.contains(id)
@@ -957,7 +958,7 @@ void SyncEngine::processIconQueue()
                 m_inFlightIconFeedIds.remove(feedId);
                 if (!err && !iconData.isEmpty()) {
                     m_failedIconFeedIds.remove(feedId);
-                    DatabaseManager::instance().saveFeedIcon(feedId, iconData);
+                    m_db->saveFeedIcon(feedId, iconData);
                     emit feedIconUpdated(feedId);
                 } else {
                     m_failedIconFeedIds.insert(feedId);
@@ -996,7 +997,7 @@ void SyncEngine::fetchFullContent(qint64 entryId)
                 qCWarning(KIRIFLUX_SYNC) << "Ignoring empty full content for entry" << entryId;
                 return;
             }
-            DatabaseManager::instance().updateArticleContent(entryId, content);
+            m_db->updateArticleContent(entryId, content);
             emit articleContentUpdated(entryId);
         });
     trackReply(m_contentReplies, reply);

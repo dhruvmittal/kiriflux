@@ -38,7 +38,9 @@ public:
     };
     Q_ENUM(Roles)
 
-    explicit ArticleListModel(SyncEngine *syncEngine = nullptr, QObject *parent = nullptr);
+    explicit ArticleListModel(SyncEngine *syncEngine = nullptr,
+                              DatabaseManager *db = &DatabaseManager::instance(),
+                              QObject *parent = nullptr);
 
     Q_INVOKABLE int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -101,6 +103,7 @@ private:
     QString resolveContent(const Article& article) const;
 
     SyncEngine *m_syncEngine{nullptr};
+    DatabaseManager *m_db{nullptr};
     QList<Article> m_articles;
     mutable QCache<qint64, QString> m_contentCache{64};
     qint64 m_currentFeedId = -1; // -1 for "All Articles"

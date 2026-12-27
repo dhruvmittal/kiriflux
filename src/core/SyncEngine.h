@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <functional>
+#include "DatabaseManager.h"
 #include "MinifluxClient.h"
 
 class OutboxPusher;
@@ -31,7 +32,7 @@ public:
         VerifyingCounters
     };
 
-    explicit SyncEngine(QObject *parent = nullptr);
+    explicit SyncEngine(DatabaseManager *db = &DatabaseManager::instance(), QObject *parent = nullptr);
     ~SyncEngine() override;
 
     static QList<QUrl> extractImageUrls(const QString& html, const QUrl& baseUrl);
@@ -97,6 +98,7 @@ private:
     void fetchMissingFeedIcons();
     void processIconQueue();
 
+    DatabaseManager *m_db = nullptr;
     MinifluxClient *m_client = nullptr;
     OutboxPusher *m_outboxPusher = nullptr;
     QTimer *m_syncTimer = nullptr;

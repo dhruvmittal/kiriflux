@@ -53,9 +53,10 @@ void abortReplies(QList<QPointer<QNetworkReply>>& list)
 
 } // namespace
 
-OutboxPusher::OutboxPusher(MinifluxClient *client, QObject *parent)
+OutboxPusher::OutboxPusher(MinifluxClient *client, DatabaseManager *db, QObject *parent)
     : QObject(parent)
     , m_client(client)
+    , m_db(db ? db : &DatabaseManager::instance())
     , m_pushDebounceTimer(new QTimer(this))
 {
     m_pushDebounceTimer->setInterval(m_pushDebounceMs);
@@ -157,7 +158,7 @@ void OutboxPusher::startPush(bool isSyncPhase, quint64 syncGen)
     }
 
     if (!isSyncPhase) {
-        const QString savedAccountUrl = DatabaseManager::instance().getSyncState(QStringLiteral("account_url"));
+        const QString savedAccountUrl = m_db->getSyncState(QStringLiteral("account_url"));
         const QString currentNormalizedUrl = normalizeApiUrl(apiUrl);
         if (!savedAccountUrl.isEmpty() && savedAccountUrl != currentNormalizedUrl) {
             qCWarning(KIRIFLUX_SYNC) << "Skipping standalone push because account URL changed.";
@@ -165,7 +166,7 @@ void OutboxPusher::startPush(bool isSyncPhase, quint64 syncGen)
         }
     }
 
-    const QList<PendingAction> actions = DatabaseManager::instance().getPendingActions();
+    const QList<PendingAction> actions = m_db->getPendingActions();
     if (actions.isEmpty()) {
         if (isSyncPhase) {
             emit pushCompleted(true, syncGen, false);
@@ -246,13 +247,13 @@ void OutboxPusher::processNextStatusChunk(quint64 pushGen, bool isSyncPhase, qui
             if (err) {
                 handlePushError(*err, isSyncPhase, syncGen, /*treat404AsTerminal=*/false,
                                 [this, pushGen, isSyncPhase, syncGen, batch]() {
-                                    DatabaseManager::instance().deletePendingActions(batch.actions);
+                                    m_db->deletePendingActions(batch.actions);
                                     processNextStatusChunk(pushGen, isSyncPhase, syncGen);
                                 });
                 return;
             }
 
-            DatabaseManager::instance().deletePendingActions(batch.actions);
+            m_db->deletePendingActions(batch.actions);
             m_passHadChanges = true;
             for (const auto& action : batch.actions) {
                 emit articleStatusUpdated(action.entryId, action.desiredValue);
@@ -288,7 +289,7 @@ void OutboxPusher::processNextStarredAction(quint64 pushGen, bool isSyncPhase, q
             if (err) {
                 handlePushError(*err, isSyncPhase, syncGen, /*treat404AsTerminal=*/true,
                                 [this, pushGen, isSyncPhase, syncGen, action]() {
-                                    DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
+                                    m_db->deletePendingAction(action.entryId, action.field, action.revision);
                                     processNextStarredAction(pushGen, isSyncPhase, syncGen);
                                 });
                 return;
@@ -296,7 +297,7 @@ void OutboxPusher::processNextStarredAction(quint64 pushGen, bool isSyncPhase, q
 
             const bool desiredStarred = (action.desiredValue == QLatin1String("1"));
             if (entry.starred == desiredStarred) {
-                DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
+                m_db->deletePendingAction(action.entryId, action.field, action.revision);
                 processNextStarredAction(pushGen, isSyncPhase, syncGen);
                 return;
             }
@@ -311,13 +312,13 @@ void OutboxPusher::processNextStarredAction(quint64 pushGen, bool isSyncPhase, q
                     if (toggleErr) {
                         handlePushError(*toggleErr, isSyncPhase, syncGen, /*treat404AsTerminal=*/false,
                                         [this, pushGen, isSyncPhase, syncGen, action]() {
-                                            DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
+                                            m_db->deletePendingAction(action.entryId, action.field, action.revision);
                                             processNextStarredAction(pushGen, isSyncPhase, syncGen);
                                         });
                         return;
                     }
 
-                    DatabaseManager::instance().deletePendingAction(action.entryId, action.field, action.revision);
+                    m_db->deletePendingAction(action.entryId, action.field, action.revision);
                     m_passHadChanges = true;
                     if (!isSyncPhase) {
                         emit articleBookmarkToggled(action.entryId);
@@ -336,7 +337,7 @@ bool OutboxPusher::hasNewerPendingActions() const
     if (m_dirtyWhileInFlight) {
         return true;
     }
-    const QList<PendingAction> currentActions = DatabaseManager::instance().getPendingActions();
+    const QList<PendingAction> currentActions = m_db->getPendingActions();
     for (const auto& action : currentActions) {
         const auto key = qMakePair(action.entryId, action.field);
         if (!m_pushSnapshotRevisions.contains(key) || action.revision > m_pushSnapshotRevisions.value(key)) {
@@ -356,7 +357,7 @@ void OutboxPusher::finishPushPass(bool isSyncPhase, quint64 syncGen)
     m_passHadChanges = false;
 
     if (isSyncPhase) {
-        if (newerArrived && !DatabaseManager::instance().getPendingActions().isEmpty()) {
+        if (newerArrived && !m_db->getPendingActions().isEmpty()) {
             startPush(/*isSyncPhase=*/true, syncGen);
             return;
         }
