@@ -315,7 +315,7 @@ Kirigami.ApplicationWindow {
         sequence: "Shift+J"
         enabled: root.singleKeyShortcutsEnabled
         onActivated: {
-            let nextId = categoryListModel.getNextCategoryId(articleListModel.currentCategoryId)
+            let nextId = sidebarModel.getNextCategoryId(articleListModel.currentCategoryId)
             if (nextId !== -1) {
                 articleListModel.currentCategoryId = nextId
                 articleListModel.currentFeedId = -1
@@ -326,7 +326,7 @@ Kirigami.ApplicationWindow {
         sequence: "Shift+K"
         enabled: root.singleKeyShortcutsEnabled
         onActivated: {
-            let prevId = categoryListModel.getPreviousCategoryId(articleListModel.currentCategoryId)
+            let prevId = sidebarModel.getPreviousCategoryId(articleListModel.currentCategoryId)
             if (prevId !== -1) {
                 articleListModel.currentCategoryId = prevId
                 articleListModel.currentFeedId = -1

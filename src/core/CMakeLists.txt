@@ -6,9 +6,7 @@ set(kiriflux_core_SRCS
     MinifluxClient.cpp
     OutboxPusher.cpp
     SyncEngine.cpp
-    FeedListModel.cpp
     ArticleListModel.cpp
-    CategoryListModel.cpp
     SidebarModel.cpp
     HtmlDocumentParser.cpp
     ReaderBridge.cpp

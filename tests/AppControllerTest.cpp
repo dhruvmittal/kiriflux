@@ -24,9 +24,9 @@ private slots:
         
         // Verify models and SyncEngine are instantiated
         QVERIFY(controller.syncEngine() != nullptr);
-        QVERIFY(controller.feedListModel() != nullptr);
         QVERIFY(controller.articleListModel() != nullptr);
-        QVERIFY(controller.categoryListModel() != nullptr);
+        QVERIFY(controller.sidebarModel() != nullptr);
+        QVERIFY(controller.readerBridge() != nullptr);
     }
 
     void testContextRegistration() {
@@ -45,9 +45,9 @@ private slots:
         QVERIFY(ctx->contextProperty("networkManager").value<QObject*>() != nullptr);
         QVERIFY(ctx->contextProperty("settings").value<QObject*>() != nullptr);
         QVERIFY(ctx->contextProperty("appAboutData").isValid());
-        QVERIFY(ctx->contextProperty("feedListModel").value<QObject*>() != nullptr);
         QVERIFY(ctx->contextProperty("articleListModel").value<QObject*>() != nullptr);
-        QVERIFY(ctx->contextProperty("categoryListModel").value<QObject*>() != nullptr);
+        QVERIFY(ctx->contextProperty("sidebarModel").value<QObject*>() != nullptr);
+        QVERIFY(ctx->contextProperty("readerBridge").value<QObject*>() != nullptr);
     }
 };
 

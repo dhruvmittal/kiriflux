@@ -2,9 +2,7 @@
 #include "AppController.h"
 #include "DatabaseManager.h"
 #include "SyncEngine.h"
-#include "FeedListModel.h"
 #include "ArticleListModel.h"
-#include "CategoryListModel.h"
 #include "SidebarModel.h"
 #include "ReaderBridge.h"
 #include "NetworkManager.h"
@@ -42,10 +40,8 @@ bool AppController::init()
         connect(app, &QCoreApplication::aboutToQuit, m_syncEngine, &SyncEngine::shutdown);
     }
 
-    m_feedListModel = new FeedListModel(m_syncEngine, this);
     m_articleListModel = new ArticleListModel(m_syncEngine, this);
-    m_categoryListModel = new CategoryListModel(m_syncEngine, this);
-    m_sidebarModel = new SidebarModel(m_categoryListModel, m_feedListModel, this);
+    m_sidebarModel = new SidebarModel(m_syncEngine, &DatabaseManager::instance(), this);
     m_readerBridge = new ReaderBridge(this);
 
     m_syncEngine->startIntervalSync();
@@ -63,9 +59,7 @@ void AppController::registerContextProperties(QQmlApplicationEngine* engine)
     ctx->setContextProperty(QStringLiteral("networkManager"), &NetworkManager::instance());
     ctx->setContextProperty(QStringLiteral("settings"), Settings::self());
     ctx->setContextProperty(QStringLiteral("appAboutData"), QVariant::fromValue(KAboutData::applicationData()));
-    ctx->setContextProperty(QStringLiteral("feedListModel"), m_feedListModel);
     ctx->setContextProperty(QStringLiteral("articleListModel"), m_articleListModel);
-    ctx->setContextProperty(QStringLiteral("categoryListModel"), m_categoryListModel);
     ctx->setContextProperty(QStringLiteral("sidebarModel"), m_sidebarModel);
     ctx->setContextProperty(QStringLiteral("readerBridge"), m_readerBridge);
 }

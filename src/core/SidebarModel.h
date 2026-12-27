@@ -5,9 +5,10 @@
 #include <QList>
 #include <QSet>
 #include <QString>
+#include <QTimer>
+#include "DatabaseManager.h"
 
-class CategoryListModel;
-class FeedListModel;
+class SyncEngine;
 
 class SidebarModel : public QAbstractListModel
 {
@@ -34,13 +35,21 @@ public:
     };
     Q_ENUM(Roles)
 
-    explicit SidebarModel(CategoryListModel *categories, FeedListModel *feeds, QObject *parent = nullptr);
+    explicit SidebarModel(SyncEngine *syncEngine = nullptr,
+                          DatabaseManager *db = &DatabaseManager::instance(),
+                          QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
     Q_INVOKABLE void toggleCategoryExpanded(qint64 categoryId);
+    Q_INVOKABLE qint64 getNextCategoryId(qint64 currentCategoryId) const;
+    Q_INVOKABLE qint64 getPreviousCategoryId(qint64 currentCategoryId) const;
+
+public slots:
+    void refresh();
+    void onFeedIconUpdated(qint64 feedId);
 
 private:
     struct SidebarRow {
@@ -55,12 +64,15 @@ private:
     };
 
     void rebuild();
+    void updateUnreadCounts();
+    qint64 adjacentCategoryId(qint64 currentCategoryId, int delta) const;
     QList<SidebarRow> buildNestedFeedRows(qint64 categoryId) const;
-    void onCategoryDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QList<int> &roles);
-    void onFeedDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QList<int> &roles);
 
-    CategoryListModel *m_categories{nullptr};
-    FeedListModel *m_feeds{nullptr};
+    SyncEngine *m_syncEngine{nullptr};
+    DatabaseManager *m_db{nullptr};
+    QTimer m_unreadUpdateTimer;
+    QList<Category> m_categories;
+    QList<Feed> m_feeds;
     QSet<qint64> m_expandedCategoryIds;
     QList<SidebarRow> m_rows;
 };

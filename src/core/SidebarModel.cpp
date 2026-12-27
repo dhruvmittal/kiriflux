@@ -1,29 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SidebarModel.h"
-#include "CategoryListModel.h"
-#include "FeedListModel.h"
+#include "SyncEngine.h"
 #include <KLocalizedString>
+#include <QHash>
 
-SidebarModel::SidebarModel(CategoryListModel *categories, FeedListModel *feeds, QObject *parent)
+SidebarModel::SidebarModel(SyncEngine *syncEngine, DatabaseManager *db, QObject *parent)
     : QAbstractListModel(parent)
-    , m_categories(categories)
-    , m_feeds(feeds)
+    , m_syncEngine(syncEngine)
+    , m_db(db ? db : &DatabaseManager::instance())
 {
-    if (m_categories) {
-        connect(m_categories, &QAbstractItemModel::modelReset, this, &SidebarModel::rebuild);
-        connect(m_categories, &QAbstractItemModel::rowsInserted, this, &SidebarModel::rebuild);
-        connect(m_categories, &QAbstractItemModel::rowsRemoved, this, &SidebarModel::rebuild);
-        connect(m_categories, &QAbstractItemModel::dataChanged, this, &SidebarModel::onCategoryDataChanged);
+    if (m_syncEngine) {
+        connect(m_syncEngine, &SyncEngine::articlesUpdated, this, &SidebarModel::refresh);
+        connect(m_syncEngine, &SyncEngine::feedIconUpdated, this, &SidebarModel::onFeedIconUpdated);
     }
 
-    if (m_feeds) {
-        connect(m_feeds, &QAbstractItemModel::modelReset, this, &SidebarModel::rebuild);
-        connect(m_feeds, &QAbstractItemModel::rowsInserted, this, &SidebarModel::rebuild);
-        connect(m_feeds, &QAbstractItemModel::rowsRemoved, this, &SidebarModel::rebuild);
-        connect(m_feeds, &QAbstractItemModel::dataChanged, this, &SidebarModel::onFeedDataChanged);
-    }
+    m_unreadUpdateTimer.setInterval(50);
+    m_unreadUpdateTimer.setSingleShot(true);
+    connect(m_db, &DatabaseManager::unreadCountsChanged, &m_unreadUpdateTimer, qOverload<>(&QTimer::start));
+    connect(&m_unreadUpdateTimer, &QTimer::timeout, this, &SidebarModel::updateUnreadCounts);
 
-    rebuild();
+    refresh();
 }
 
 int SidebarModel::rowCount(const QModelIndex &parent) const
@@ -73,26 +69,178 @@ QHash<int, QByteArray> SidebarModel::roleNames() const
 QList<SidebarModel::SidebarRow> SidebarModel::buildNestedFeedRows(qint64 categoryId) const
 {
     QList<SidebarRow> nested;
-    if (!m_feeds) {
-        return nested;
-    }
-    const int feedCount = m_feeds->rowCount();
-    for (int i = 0; i < feedCount; ++i) {
-        const QModelIndex fIdx = m_feeds->index(i, 0);
-        if (m_feeds->data(fIdx, FeedListModel::CategoryIdRole).toLongLong() != categoryId) {
+    for (const Feed &feed : m_feeds) {
+        if (feed.categoryId != categoryId) {
             continue;
         }
         SidebarRow row;
         row.type = NestedFeedRow;
-        row.itemId = m_feeds->data(fIdx, FeedListModel::IdRole).toLongLong();
+        row.itemId = feed.id;
         row.categoryId = categoryId;
-        row.title = m_feeds->data(fIdx, FeedListModel::TitleRole).toString();
-        row.unreadCount = m_feeds->data(fIdx, FeedListModel::UnreadCountRole).toInt();
-        row.iconId = m_feeds->data(fIdx, FeedListModel::IconIdRole).toLongLong();
-        row.hasIcon = m_feeds->data(fIdx, FeedListModel::HasIconRole).toBool();
+        row.title = feed.title;
+        row.unreadCount = feed.unreadCount;
+        row.iconId = feed.iconId;
+        row.hasIcon = feed.hasIcon;
         nested.append(std::move(row));
     }
     return nested;
+}
+
+void SidebarModel::refresh()
+{
+    const QList<Category> newCategories = m_db->getAllCategories();
+    const QList<Feed> newFeeds = m_db->getAllFeeds();
+
+    bool sameStructure = !m_rows.isEmpty()
+        && newCategories.size() == m_categories.size()
+        && newFeeds.size() == m_feeds.size();
+
+    if (sameStructure) {
+        for (int i = 0; i < m_categories.size(); ++i) {
+            if (m_categories[i].id != newCategories[i].id) {
+                sameStructure = false;
+                break;
+            }
+        }
+    }
+    if (sameStructure) {
+        for (int i = 0; i < m_feeds.size(); ++i) {
+            if (m_feeds[i].id != newFeeds[i].id || m_feeds[i].categoryId != newFeeds[i].categoryId) {
+                sameStructure = false;
+                break;
+            }
+        }
+    }
+
+    if (!sameStructure) {
+        m_categories = newCategories;
+        m_feeds = newFeeds;
+        rebuild();
+        return;
+    }
+
+    QHash<qint64, const Category *> catById;
+    catById.reserve(newCategories.size());
+    QSet<qint64> changedCategoryIds;
+    for (int i = 0; i < newCategories.size(); ++i) {
+        if (m_categories[i].title != newCategories[i].title
+            || m_categories[i].unreadCount != newCategories[i].unreadCount) {
+            changedCategoryIds.insert(newCategories[i].id);
+        }
+        m_categories[i] = newCategories[i];
+        catById.insert(m_categories[i].id, &m_categories[i]);
+    }
+
+    QHash<qint64, const Feed *> feedById;
+    feedById.reserve(newFeeds.size());
+    QSet<qint64> changedFeedIds;
+    for (int i = 0; i < newFeeds.size(); ++i) {
+        if (m_feeds[i].title != newFeeds[i].title
+            || m_feeds[i].unreadCount != newFeeds[i].unreadCount
+            || m_feeds[i].iconId != newFeeds[i].iconId
+            || m_feeds[i].hasIcon != newFeeds[i].hasIcon) {
+            changedFeedIds.insert(newFeeds[i].id);
+        }
+        m_feeds[i] = newFeeds[i];
+        feedById.insert(m_feeds[i].id, &m_feeds[i]);
+    }
+
+    if (changedCategoryIds.isEmpty() && changedFeedIds.isEmpty()) {
+        return;
+    }
+
+    for (int i = 0; i < m_rows.size(); ++i) {
+        SidebarRow &row = m_rows[i];
+        if (row.type == CategoryRow && changedCategoryIds.contains(row.itemId)) {
+            const Category *cat = catById.value(row.itemId, nullptr);
+            if (!cat) continue;
+            QList<int> roles;
+            if (row.title != cat->title) {
+                row.title = cat->title;
+                roles.append(TitleRole);
+            }
+            if (row.unreadCount != cat->unreadCount) {
+                row.unreadCount = cat->unreadCount;
+                roles.append(UnreadCountRole);
+            }
+            if (!roles.isEmpty()) {
+                const QModelIndex qidx = index(i, 0);
+                emit dataChanged(qidx, qidx, roles);
+            }
+        } else if ((row.type == NestedFeedRow || row.type == FlatFeedRow) && changedFeedIds.contains(row.itemId)) {
+            const Feed *feed = feedById.value(row.itemId, nullptr);
+            if (!feed) continue;
+            QList<int> roles;
+            if (row.title != feed->title) {
+                row.title = feed->title;
+                roles.append(TitleRole);
+            }
+            if (row.unreadCount != feed->unreadCount) {
+                row.unreadCount = feed->unreadCount;
+                roles.append(UnreadCountRole);
+            }
+            if (row.iconId != feed->iconId) {
+                row.iconId = feed->iconId;
+                roles.append(IconIdRole);
+            }
+            if (row.hasIcon != feed->hasIcon) {
+                row.hasIcon = feed->hasIcon;
+                roles.append(HasIconRole);
+            }
+            if (!roles.isEmpty()) {
+                const QModelIndex qidx = index(i, 0);
+                emit dataChanged(qidx, qidx, roles);
+            }
+        }
+    }
+}
+
+void SidebarModel::updateUnreadCounts()
+{
+    const QHash<qint64, int> unreadByCategory = m_db->getUnreadCountsByCategory();
+    const QHash<qint64, int> unreadByFeed = m_db->getUnreadCountsByFeed();
+
+    for (Category &cat : m_categories) {
+        cat.unreadCount = unreadByCategory.value(cat.id, 0);
+    }
+    for (Feed &feed : m_feeds) {
+        feed.unreadCount = unreadByFeed.value(feed.id, 0);
+    }
+
+    for (int i = 0; i < m_rows.size(); ++i) {
+        SidebarRow &row = m_rows[i];
+        int count = row.unreadCount;
+        if (row.type == CategoryRow) {
+            count = unreadByCategory.value(row.itemId, 0);
+        } else if (row.type == NestedFeedRow || row.type == FlatFeedRow) {
+            count = unreadByFeed.value(row.itemId, 0);
+        } else {
+            continue;
+        }
+        if (row.unreadCount != count) {
+            row.unreadCount = count;
+            const QModelIndex qidx = index(i, 0);
+            emit dataChanged(qidx, qidx, {UnreadCountRole});
+        }
+    }
+}
+
+void SidebarModel::onFeedIconUpdated(qint64 feedId)
+{
+    for (Feed &feed : m_feeds) {
+        if (feed.id == feedId) {
+            feed.hasIcon = true;
+            break;
+        }
+    }
+    for (int i = 0; i < m_rows.size(); ++i) {
+        SidebarRow &row = m_rows[i];
+        if ((row.type == NestedFeedRow || row.type == FlatFeedRow) && row.itemId == feedId && !row.hasIcon) {
+            row.hasIcon = true;
+            const QModelIndex qidx = index(i, 0);
+            emit dataChanged(qidx, qidx, {HasIconRole});
+        }
+    }
 }
 
 void SidebarModel::rebuild()
@@ -109,25 +257,20 @@ void SidebarModel::rebuild()
     catHeader.title = i18n("Categories");
     nextRows.append(std::move(catHeader));
 
-    if (m_categories) {
-        const int catCount = m_categories->rowCount();
-        for (int i = 0; i < catCount; ++i) {
-            const QModelIndex cIdx = m_categories->index(i, 0);
-            const qint64 catId = m_categories->data(cIdx, CategoryListModel::IdRole).toLongLong();
-            const bool expanded = m_expandedCategoryIds.contains(catId);
+    for (const Category &cat : m_categories) {
+        const bool expanded = m_expandedCategoryIds.contains(cat.id);
 
-            SidebarRow catRow;
-            catRow.type = CategoryRow;
-            catRow.itemId = catId;
-            catRow.categoryId = catId;
-            catRow.title = m_categories->data(cIdx, CategoryListModel::TitleRole).toString();
-            catRow.unreadCount = m_categories->data(cIdx, CategoryListModel::UnreadCountRole).toInt();
-            catRow.expanded = expanded;
-            nextRows.append(std::move(catRow));
+        SidebarRow catRow;
+        catRow.type = CategoryRow;
+        catRow.itemId = cat.id;
+        catRow.categoryId = cat.id;
+        catRow.title = cat.title;
+        catRow.unreadCount = cat.unreadCount;
+        catRow.expanded = expanded;
+        nextRows.append(std::move(catRow));
 
-            if (expanded) {
-                nextRows.append(buildNestedFeedRows(catId));
-            }
+        if (expanded) {
+            nextRows.append(buildNestedFeedRows(cat.id));
         }
     }
 
@@ -136,20 +279,16 @@ void SidebarModel::rebuild()
     feedHeader.title = i18n("Feeds");
     nextRows.append(std::move(feedHeader));
 
-    if (m_feeds) {
-        const int feedCount = m_feeds->rowCount();
-        for (int i = 0; i < feedCount; ++i) {
-            const QModelIndex fIdx = m_feeds->index(i, 0);
-            SidebarRow feedRow;
-            feedRow.type = FlatFeedRow;
-            feedRow.itemId = m_feeds->data(fIdx, FeedListModel::IdRole).toLongLong();
-            feedRow.categoryId = m_feeds->data(fIdx, FeedListModel::CategoryIdRole).toLongLong();
-            feedRow.title = m_feeds->data(fIdx, FeedListModel::TitleRole).toString();
-            feedRow.unreadCount = m_feeds->data(fIdx, FeedListModel::UnreadCountRole).toInt();
-            feedRow.iconId = m_feeds->data(fIdx, FeedListModel::IconIdRole).toLongLong();
-            feedRow.hasIcon = m_feeds->data(fIdx, FeedListModel::HasIconRole).toBool();
-            nextRows.append(std::move(feedRow));
-        }
+    for (const Feed &feed : m_feeds) {
+        SidebarRow feedRow;
+        feedRow.type = FlatFeedRow;
+        feedRow.itemId = feed.id;
+        feedRow.categoryId = feed.categoryId;
+        feedRow.title = feed.title;
+        feedRow.unreadCount = feed.unreadCount;
+        feedRow.iconId = feed.iconId;
+        feedRow.hasIcon = feed.hasIcon;
+        nextRows.append(std::move(feedRow));
     }
 
     beginResetModel();
@@ -204,86 +343,32 @@ void SidebarModel::toggleCategoryExpanded(qint64 categoryId)
     }
 }
 
-void SidebarModel::onCategoryDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QList<int> &roles)
+qint64 SidebarModel::adjacentCategoryId(qint64 currentCategoryId, int delta) const
 {
-    if (!m_categories) {
-        return;
+    if (m_categories.isEmpty()) {
+        return -1;
     }
-
-    QList<int> mappedRoles;
-    if (roles.isEmpty() || roles.contains(CategoryListModel::TitleRole)) {
-        mappedRoles.append(TitleRole);
+    if (currentCategoryId == -1) {
+        return (delta > 0) ? m_categories.first().id : m_categories.last().id;
     }
-    if (roles.isEmpty() || roles.contains(CategoryListModel::UnreadCountRole)) {
-        mappedRoles.append(UnreadCountRole);
-    }
-    if (mappedRoles.isEmpty()) {
-        return;
-    }
-
-    for (int srcRow = topLeft.row(); srcRow <= bottomRight.row(); ++srcRow) {
-        const QModelIndex cIdx = m_categories->index(srcRow, 0);
-        const qint64 catId = m_categories->data(cIdx, CategoryListModel::IdRole).toLongLong();
-        const QString title = m_categories->data(cIdx, CategoryListModel::TitleRole).toString();
-        const int unread = m_categories->data(cIdx, CategoryListModel::UnreadCountRole).toInt();
-
-        for (int i = 0; i < m_rows.size(); ++i) {
-            if (m_rows[i].type == CategoryRow && m_rows[i].itemId == catId) {
-                m_rows[i].title = title;
-                m_rows[i].unreadCount = unread;
-                const QModelIndex qidx = index(i, 0);
-                emit dataChanged(qidx, qidx, mappedRoles);
-                break;
+    for (int i = 0; i < m_categories.size(); ++i) {
+        if (m_categories[i].id == currentCategoryId) {
+            const int target = i + delta;
+            if (target >= 0 && target < m_categories.size()) {
+                return m_categories[target].id;
             }
+            return -1;
         }
     }
+    return -1;
 }
 
-void SidebarModel::onFeedDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QList<int> &roles)
+qint64 SidebarModel::getNextCategoryId(qint64 currentCategoryId) const
 {
-    if (!m_feeds) {
-        return;
-    }
+    return adjacentCategoryId(currentCategoryId, 1);
+}
 
-    if (roles.contains(FeedListModel::CategoryIdRole)) {
-        rebuild();
-        return;
-    }
-
-    QList<int> mappedRoles;
-    if (roles.isEmpty() || roles.contains(FeedListModel::TitleRole)) {
-        mappedRoles.append(TitleRole);
-    }
-    if (roles.isEmpty() || roles.contains(FeedListModel::UnreadCountRole)) {
-        mappedRoles.append(UnreadCountRole);
-    }
-    if (roles.isEmpty() || roles.contains(FeedListModel::IconIdRole)) {
-        mappedRoles.append(IconIdRole);
-    }
-    if (roles.isEmpty() || roles.contains(FeedListModel::HasIconRole)) {
-        mappedRoles.append(HasIconRole);
-    }
-    if (mappedRoles.isEmpty()) {
-        return;
-    }
-
-    for (int srcRow = topLeft.row(); srcRow <= bottomRight.row(); ++srcRow) {
-        const QModelIndex fIdx = m_feeds->index(srcRow, 0);
-        const qint64 feedId = m_feeds->data(fIdx, FeedListModel::IdRole).toLongLong();
-        const QString title = m_feeds->data(fIdx, FeedListModel::TitleRole).toString();
-        const int unread = m_feeds->data(fIdx, FeedListModel::UnreadCountRole).toInt();
-        const qint64 iconId = m_feeds->data(fIdx, FeedListModel::IconIdRole).toLongLong();
-        const bool hasIcon = m_feeds->data(fIdx, FeedListModel::HasIconRole).toBool();
-
-        for (int i = 0; i < m_rows.size(); ++i) {
-            if ((m_rows[i].type == NestedFeedRow || m_rows[i].type == FlatFeedRow) && m_rows[i].itemId == feedId) {
-                m_rows[i].title = title;
-                m_rows[i].unreadCount = unread;
-                m_rows[i].iconId = iconId;
-                m_rows[i].hasIcon = hasIcon;
-                const QModelIndex qidx = index(i, 0);
-                emit dataChanged(qidx, qidx, mappedRoles);
-            }
-        }
-    }
+qint64 SidebarModel::getPreviousCategoryId(qint64 currentCategoryId) const
+{
+    return adjacentCategoryId(currentCategoryId, -1);
 }
