@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import org.kde.kiriflux
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -93,7 +94,7 @@ QQC2.ScrollView {
                 ReaderText {
                     id: blockTitleText
                     text: readerScroll.articleTitle
-                    font: settings.articleViewTitleFont
+                    font: App.settings.articleViewTitleFont
                     themedTextColor: readerScroll.themedTextColor
                     onLinkHoverChanged: (url) => readerScroll.linkHoverChanged(url, blockTitleText.baseUrl)
                     onContextMenuRequested: (selectedText, linkUrl, x, y) => {
@@ -104,7 +105,7 @@ QQC2.ScrollView {
                 ReaderText {
                     id: blockMetaText
                     text: readerScroll.articleMetadata
-                    font: settings.articleViewInfoFont
+                    font: App.settings.articleViewInfoFont
                     opacity: 0.7
                     themedTextColor: readerScroll.themedTextColor
                     onLinkHoverChanged: (url) => readerScroll.linkHoverChanged(url, blockMetaText.baseUrl)
@@ -120,7 +121,7 @@ QQC2.ScrollView {
                     Layout.fillWidth: true
                     blocks: (readerScroll.readerDoc && readerScroll.readerDoc.blocks) ? readerScroll.readerDoc.blocks : []
                     articleUrl: readerScroll.articleUrl
-                    textFont: settings.articleViewTextFont
+                    textFont: App.settings.articleViewTextFont
                     themedTextColor: readerScroll.themedTextColor
                     themedBgColor: readerScroll.themedBgColor
                     themedHighlightColor: readerScroll.themedHighlightColor
