@@ -337,15 +337,6 @@ Kirigami.ApplicationWindow {
     }
 
     Shortcut {
-        sequence: "N"
-        enabled: root.singleKeyShortcutsEnabled
-        onActivated: {
-            App.settings.useReaderMode = !App.settings.useReaderMode;
-            App.settings.save();
-        }
-    }
-
-    Shortcut {
         sequence: "C"
         enabled: root.singleKeyShortcutsEnabled
         onActivated: App.articleListModel.toggleContinuousFlow()
@@ -360,7 +351,13 @@ Kirigami.ApplicationWindow {
     Shortcut {
         sequence: "/"
         enabled: root.singleKeyShortcutsEnabled
-        onActivated: articleListPage.openSearch()
+        onActivated: {
+            if (articleViewPageInstance.visible && articleViewPageInstance.articleId !== null && !App.articleListModel.continuousFlow) {
+                articleViewPageInstance.openFindBar();
+            } else {
+                articleListPage.openSearch();
+            }
+        }
     }
 
     Shortcut {

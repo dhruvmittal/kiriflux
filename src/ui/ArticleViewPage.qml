@@ -31,6 +31,65 @@ Kirigami.Page {
     readonly property var articleId: App.articleListModel.hasActiveArticle ? App.articleListModel.activeArticleId : null
     readonly property var articleFeedId: App.articleListModel.hasActiveArticle ? App.articleListModel.activeFeedId : null
     property string hoveredLinkUrl: ""
+    property bool findBarOpen: false
+    property string findQuery: ""
+    property bool findCaseSensitive: false
+    property int findCurrent: 0
+    property int findTotal: 0
+
+    function openFindBar() {
+        if (App.articleListModel.continuousFlow || root.articleId === null) return;
+        root.findBarOpen = true;
+        Qt.callLater(function() {
+            findInput.forceActiveFocus();
+            findInput.selectAll();
+        });
+    }
+
+    function closeFindBar() {
+        root.findBarOpen = false;
+        root.findQuery = "";
+        root.findCurrent = 0;
+        root.findTotal = 0;
+        findInput.text = "";
+        if (readerModeLoader.item) {
+            readerModeLoader.item.clearFind();
+        }
+        webArticleView.clearFind();
+        root.forceActiveFocus();
+    }
+
+    function updateFind() {
+        if (App.articleListModel.continuousFlow || root.articleId === null) {
+            root.findCurrent = 0;
+            root.findTotal = 0;
+            return;
+        }
+        if (App.settings && App.settings.useReaderMode && readerModeLoader.item) {
+            let res = readerModeLoader.item.runFind(root.findQuery, root.findCaseSensitive);
+            root.findCurrent = res.current;
+            root.findTotal = res.total;
+        } else if (App.settings && !App.settings.useReaderMode) {
+            webArticleView.runFind(root.findQuery, root.findCaseSensitive, false);
+        }
+    }
+
+    function stepFind(delta) {
+        if (root.findQuery === "") return;
+        if (App.settings && App.settings.useReaderMode && readerModeLoader.item) {
+            let res = readerModeLoader.item.stepFind(delta);
+            root.findCurrent = res.current;
+            root.findTotal = res.total;
+        } else if (App.settings && !App.settings.useReaderMode) {
+            webArticleView.runFind(root.findQuery, root.findCaseSensitive, delta < 0);
+        }
+    }
+
+    onArticleIdChanged: {
+        if (root.findBarOpen) {
+            root.closeFindBar();
+        }
+    }
 
     readonly property int maxReaderWidth: 760
     readonly property int maxMediaWidth: 720
@@ -260,6 +319,9 @@ Kirigami.Page {
                 continuousFlowLoader.item.resetScrollState();
             }
             if (App.articleListModel.continuousFlow) {
+                if (root.findBarOpen) {
+                    root.closeFindBar();
+                }
                 if (root.articleId !== null) {
                     let idx = root.findRowById(root.articleId);
                     if (idx >= 0) {
@@ -400,6 +462,21 @@ Kirigami.Page {
         sequence: "F"
         enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.visible && root.articleId !== null && root.articleUrl !== ""
         onActivated: openBrowserAction.trigger()
+    }
+    Shortcut {
+        sequence: "N"
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.findBarOpen && root.findQuery !== "" && !App.articleListModel.continuousFlow && root.visible
+        onActivated: root.stepFind(1)
+    }
+    Shortcut {
+        sequence: "Shift+N"
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.findBarOpen && root.findQuery !== "" && !App.articleListModel.continuousFlow && root.visible
+        onActivated: root.stepFind(-1)
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.findBarOpen && !root.lightboxOpen && root.visible
+        onActivated: root.closeFindBar()
     }
 
     Kirigami.Theme.colorSet: Kirigami.Theme.Window
@@ -573,6 +650,89 @@ Kirigami.Page {
         themedHighlightColor: root.themedHighlightColor
         themedFocusColor: root.themedFocusColor
         onLinkHovered: (url) => { root.hoveredLinkUrl = url; }
+        onFindResultChanged: (current, total) => {
+            root.findCurrent = current;
+            root.findTotal = total;
+        }
+    }
+
+    Rectangle {
+        id: findBar
+        z: 30
+        visible: root.findBarOpen && !App.articleListModel.continuousFlow && root.articleId !== null
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: Kirigami.Units.largeSpacing
+        radius: 6
+        implicitWidth: findBarRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+        implicitHeight: findBarRow.implicitHeight + Kirigami.Units.smallSpacing * 2
+        color: root.isDarkTheme ? Qt.rgba(0.16, 0.17, 0.19, 0.96) : Qt.rgba(0.98, 0.98, 0.99, 0.97)
+        border.width: 1
+        border.color: root.flowCardBorderColor
+
+        RowLayout {
+            id: findBarRow
+            anchors.centerIn: parent
+            spacing: 4
+
+            QQC2.TextField {
+                id: findInput
+                Layout.preferredWidth: 190
+                placeholderText: i18n("Find in article…")
+                onTextChanged: {
+                    root.findQuery = text;
+                    root.updateFind();
+                }
+                Keys.onReturnPressed: (event) => root.stepFind((event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+                Keys.onEnterPressed: (event) => root.stepFind((event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+                Keys.onEscapePressed: root.closeFindBar()
+            }
+
+            QQC2.Label {
+                Layout.minimumWidth: 42
+                horizontalAlignment: Text.AlignHCenter
+                text: root.findQuery === "" ? "" : (root.findCurrent + " / " + root.findTotal)
+                font: App.settings ? App.settings.articleViewInfoFont : undefined
+                color: (root.findQuery !== "" && root.findTotal === 0)
+                    ? Kirigami.Theme.negativeTextColor
+                    : Kirigami.Theme.disabledTextColor
+            }
+
+            QQC2.ToolButton {
+                text: "Aa"
+                checkable: true
+                checked: root.findCaseSensitive
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.text: i18n("Match case")
+                onToggled: {
+                    root.findCaseSensitive = checked;
+                    root.updateFind();
+                }
+            }
+
+            QQC2.ToolButton {
+                icon.name: "go-up"
+                enabled: root.findTotal > 0
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.text: i18n("Previous match (Shift+N)")
+                onClicked: root.stepFind(-1)
+            }
+
+            QQC2.ToolButton {
+                icon.name: "go-down"
+                enabled: root.findTotal > 0
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.text: i18n("Next match (N)")
+                onClicked: root.stepFind(1)
+            }
+
+            QQC2.ToolButton {
+                icon.name: "dialog-close"
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.text: i18n("Close (Esc)")
+                onClicked: root.closeFindBar()
+            }
+        }
     }
 
     Rectangle {

@@ -73,6 +73,80 @@ QQC2.ScrollView {
         }
     }
 
+    property var findMatches: []
+    property int findMatchIndex: -1
+
+    function collectSearchableItems() {
+        return [blockTitleText, blockMetaText].concat(blockBodyList.searchableTextItems());
+    }
+
+    function clearFind() {
+        let items = collectSearchableItems();
+        for (let i = 0; i < items.length; ++i) {
+            items[i].deselect();
+        }
+        findMatches = [];
+        findMatchIndex = -1;
+    }
+
+    function selectMatch(idx) {
+        let items = collectSearchableItems();
+        for (let i = 0; i < items.length; ++i) {
+            items[i].deselect();
+        }
+        if (idx < 0 || idx >= findMatches.length) return;
+        let m = findMatches[idx];
+        m.item.select(m.start, m.end);
+        let flick = readerScroll.contentItem;
+        if (!flick) return;
+        let rect = m.item.positionToRectangle(m.start);
+        let pos = m.item.mapToItem(readerContentCol, 0, rect.y);
+        let maxScroll = Math.max(0, flick.contentHeight - flick.height);
+        let targetY = pos.y - flick.height * 0.35;
+        flick.contentY = Math.max(0, Math.min(maxScroll, targetY));
+    }
+
+    function runFind(query, caseSensitive) {
+        clearFind();
+        if (!query || query.length === 0) {
+            return { current: 0, total: 0 };
+        }
+        let needle = caseSensitive ? query : query.toLowerCase();
+        let items = collectSearchableItems();
+        let matches = [];
+        for (let i = 0; i < items.length; ++i) {
+            let item = items[i];
+            if (!item || item.length <= 0) continue;
+            let rawText = item.getText(0, item.length);
+            let haystack = caseSensitive ? rawText : rawText.toLowerCase();
+            let pos = 0;
+            while (pos <= haystack.length - needle.length) {
+                let found = haystack.indexOf(needle, pos);
+                if (found < 0) break;
+                matches.push({ item: item, start: found, end: found + needle.length });
+                pos = found + Math.max(1, needle.length);
+            }
+        }
+        findMatches = matches;
+        if (matches.length > 0) {
+            findMatchIndex = 0;
+            selectMatch(0);
+            return { current: 1, total: matches.length };
+        }
+        findMatchIndex = -1;
+        return { current: 0, total: 0 };
+    }
+
+    function stepFind(delta) {
+        if (findMatches.length === 0) {
+            return { current: 0, total: 0 };
+        }
+        let next = (findMatchIndex + delta + findMatches.length) % findMatches.length;
+        findMatchIndex = next;
+        selectMatch(next);
+        return { current: next + 1, total: findMatches.length };
+    }
+
     property int debouncedMaxImgWidth: computeMaxImgWidth(availableWidth > 0 ? availableWidth : width)
     readonly property var readerDoc: parseDocFunc
         ? parseDocFunc(articleId, articleContent, articleUrl, debouncedMaxImgWidth)
@@ -92,6 +166,7 @@ QQC2.ScrollView {
     onAvailableWidthChanged: readerImgWidthDebounceTimer.restart()
 
     ColumnLayout {
+        id: readerContentCol
         width: readerScroll.availableWidth
         spacing: Kirigami.Units.largeSpacing
 

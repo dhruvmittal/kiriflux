@@ -15,6 +15,7 @@ TextEdit {
 
     readOnly: true
     selectByMouse: true
+    persistentSelection: true
     activeFocusOnTab: false
     cursorVisible: false
     selectionColor: Kirigami.Theme.highlightColor

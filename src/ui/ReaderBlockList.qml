@@ -26,6 +26,20 @@ Column {
 
     spacing: Kirigami.Units.mediumSpacing
 
+    function searchableTextItems() {
+        let items = [];
+        for (let i = 0; i < blockRepeater.count; ++i) {
+            let loader = blockRepeater.itemAt(i);
+            if (!loader || !loader.item) continue;
+            if (typeof loader.item.getText === "function") {
+                items.push(loader.item);
+            } else if ("textItem" in loader.item && loader.item.textItem && typeof loader.item.textItem.getText === "function") {
+                items.push(loader.item.textItem);
+            }
+        }
+        return items;
+    }
+
     Repeater {
         id: blockRepeater
         model: root.blocks
@@ -172,6 +186,7 @@ Column {
 
             readonly property string rawCode: (blockData && blockData.rawCode) ? blockData.rawCode : ""
             readonly property string language: (blockData && blockData.language) ? blockData.language : ""
+            property alias textItem: codeText
 
             Column {
                 id: codeCol
@@ -227,6 +242,7 @@ Column {
                         y: Kirigami.Units.largeSpacing
                         readOnly: true
                         selectByMouse: true
+                        persistentSelection: true
                         activeFocusOnTab: false
                         cursorVisible: false
                         wrapMode: TextEdit.NoWrap

@@ -33,6 +33,8 @@ Item {
     signal contentUpdateRequested()
     signal themeUpdateRequested()
     signal scrollByPageRequested(real direction)
+    signal findRequested(string query, bool caseSensitive, bool backward)
+    signal findResultChanged(int current, int total)
 
     function colorToCss(c) {
         return "rgba(" + Math.floor(c.r * 255) + "," + Math.floor(c.g * 255) + "," + Math.floor(c.b * 255) + "," + c.a + ")";
@@ -81,6 +83,16 @@ Item {
         let dir = (direction === undefined || direction === null) ? 1 : direction;
         if (dir === 0) return;
         webViewRoot.scrollByPageRequested(dir);
+    }
+
+    function runFind(query, caseSensitive, backward) {
+        if (!webViewLoader.item) return;
+        webViewRoot.findRequested(query || "", Boolean(caseSensitive), Boolean(backward));
+    }
+
+    function clearFind() {
+        if (!webViewLoader.item) return;
+        webViewRoot.findRequested("", false, false);
     }
 
     onActiveChanged: {
@@ -315,6 +327,21 @@ Item {
                         } else {
                             articleWebView.runJavaScript("window.scrollBy(0, " + sign + mult + " * window.innerHeight);");
                         }
+                    }
+                    function onFindRequested(query, caseSensitive, backward) {
+                        if (!query || query.length === 0) {
+                            articleWebView.findText("");
+                            webViewRoot.findResultChanged(0, 0);
+                            return;
+                        }
+                        let flags = 0;
+                        if (caseSensitive) flags |= WebEngineView.FindCaseSensitively;
+                        if (backward) flags |= WebEngineView.FindBackward;
+                        articleWebView.findText(query, flags, function(result) {
+                            if (result) {
+                                webViewRoot.findResultChanged(result.activeMatch, result.numberOfMatches);
+                            }
+                        });
                     }
                 }
 

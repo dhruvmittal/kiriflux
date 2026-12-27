@@ -20,7 +20,9 @@ QQC2.Dialog {
                 { label: i18n("Next / Previous article"), key: "J / K" },
                 { label: i18n("Next / Previous category"), key: "Shift+J / K" },
                 { label: i18n("Scroll down / up"), key: "Space / Shift+Space" },
-                { label: i18n("Search articles"), key: "/ or Ctrl+F" }
+                { label: i18n("Find in article"), key: "/" },
+                { label: i18n("Next / Previous match"), key: "N / Shift+N" },
+                { label: i18n("Search articles"), key: "Ctrl+F" }
             ]
         },
         {
@@ -37,7 +39,6 @@ QQC2.Dialog {
             heading: i18n("View & Sync"),
             items: [
                 { label: i18n("Toggle Continuous Flow"), key: "C" },
-                { label: i18n("Reader / WebEngine mode"), key: "N" },
                 { label: i18n("1 / 2 / 3 column layout"), key: "Ctrl+1 / 2 / 3" },
                 { label: i18n("Sync now"), key: "R" },
                 { label: i18n("Preferences"), key: "Ctrl+," }
