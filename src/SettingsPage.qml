@@ -5,6 +5,7 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
+import "ui"
 
 QQC2.Dialog {
     id: settingsDialog
@@ -58,7 +59,14 @@ QQC2.Dialog {
     component SettingsPageContent : QQC2.ScrollView {
         id: pageScroll
         default property alias content: innerLayout.data
+        rightPadding: 0
         QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+        QQC2.ScrollBar.vertical: KirifluxScrollBar {
+            parent: pageScroll
+            x: pageScroll.mirrored ? 0 : pageScroll.width - width
+            y: pageScroll.topPadding
+            height: pageScroll.availableHeight
+        }
         contentWidth: availableWidth
         
         ColumnLayout {

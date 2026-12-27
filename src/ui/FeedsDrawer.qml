@@ -132,6 +132,7 @@ Kirigami.GlobalDrawer {
         model: App.sidebarModel
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        QQC2.ScrollBar.vertical: KirifluxScrollBar {}
 
         delegate: Item {
             id: rowRoot

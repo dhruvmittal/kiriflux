@@ -22,6 +22,7 @@ qt_add_qml_module(kiriflux
         ui/NativeReaderView.qml
         ui/FlowArticleCard.qml
         ui/ImageLightbox.qml
+        ui/KirifluxScrollBar.qml
         ui/ReaderBlockList.qml
         ui/ReaderText.qml
         ui/ShortcutsDialog.qml

@@ -244,7 +244,14 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+            rightPadding: 0
             QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+            QQC2.ScrollBar.vertical: KirifluxScrollBar {
+                parent: listScroll
+                x: listScroll.mirrored ? 0 : listScroll.width - width
+                y: listScroll.topPadding
+                height: listScroll.availableHeight
+            }
 
             Component.onCompleted: {
                 for (let i = 0; i < listScroll.resources.length; ++i) {

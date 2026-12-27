@@ -7,7 +7,14 @@ import org.kde.kirigami as Kirigami
 
 QQC2.ScrollView {
     id: readerScroll
+    rightPadding: 0
     QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+    QQC2.ScrollBar.vertical: KirifluxScrollBar {
+        parent: readerScroll
+        x: readerScroll.mirrored ? 0 : readerScroll.width - width
+        y: readerScroll.topPadding
+        height: readerScroll.availableHeight
+    }
     contentWidth: availableWidth
 
     property var articleId: null

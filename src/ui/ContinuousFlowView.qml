@@ -205,7 +205,14 @@ Item {
     QQC2.ScrollView {
         id: flowScroll
         anchors.fill: parent
+        rightPadding: 0
         QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
+        QQC2.ScrollBar.vertical: KirifluxScrollBar {
+            parent: flowScroll
+            x: flowScroll.mirrored ? 0 : flowScroll.width - width
+            y: flowScroll.topPadding
+            height: flowScroll.availableHeight
+        }
 
         property int debouncedMaxImgWidth: flowRoot.computeMaxImgWidth(flowListView.width > 0 ? flowListView.width : flowRoot.width)
 
