@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import org.kde.kiriflux
 import QtQuick
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
@@ -160,13 +161,13 @@ Item {
         repeat: false
         onTriggered: {
             if (!flowRoot.userScrolled || !flowRoot.scrolledDown || flowRoot.programmaticScroll) return;
-            if (!settings || !settings.markAsReadOnScroll) return;
-            if (articleListModel.searchQuery.trim() !== "") return;
+            if (!App.settings || !App.settings.markAsReadOnScroll) return;
+            if (App.articleListModel.searchQuery.trim() !== "") return;
             if (flowListView.count === 0) return;
 
             let idx = flowRoot.sampleActiveIndex();
             if (idx > 0) {
-                articleListModel.markReadUpTo(idx);
+                App.articleListModel.markReadUpTo(idx);
             }
         }
     }
@@ -194,7 +195,7 @@ Item {
 
         ListView {
             id: flowListView
-            model: articleListModel
+            model: App.articleListModel
             spacing: 0
             cacheBuffer: 700
             boundsBehavior: Flickable.StopAtBounds
@@ -299,12 +300,12 @@ Item {
                 status: model.status || ""
                 isStarred: Boolean(model.starred)
                 isActive: flowRoot.activeArticleId !== null && model.id === flowRoot.activeArticleId
-                isLastItem: index === articleListModel.count - 1
+                isLastItem: index === App.articleListModel.count - 1
                 maxFlowCardWidth: flowRoot.maxFlowCardWidth
                 maxMediaWidth: flowRoot.maxMediaWidth
-                titleFont: settings.articleViewTitleFont
-                infoFont: settings.articleViewInfoFont
-                textFont: settings.articleViewTextFont
+                titleFont: App.settings.articleViewTitleFont
+                infoFont: App.settings.articleViewInfoFont
+                textFont: App.settings.articleViewTextFont
                 themedTextColor: flowRoot.themedTextColor
                 themedBgColor: flowRoot.themedBgColor
                 cardColor: flowRoot.flowCardColor
@@ -312,8 +313,8 @@ Item {
                 cardBorderColor: flowRoot.flowCardBorderColor
 
                 onCardClicked: flowRoot.cardSelected(index)
-                onStarToggled: articleListModel.toggleStarredById(model.id)
-                onReadToggled: articleListModel.markAsReadById(model.id, model.status === "unread")
+                onStarToggled: App.articleListModel.toggleStarredById(model.id)
+                onReadToggled: App.articleListModel.markAsReadById(model.id, model.status === "unread")
                 onOpenRequested: Qt.openUrlExternally(model.url)
                 onLinkActivated: (link) => flowRoot.linkActivated(link, model.url || "", flowCard.readerDoc.gallery)
                 onLinkHoverChanged: (url) => flowRoot.linkHoverChanged(url, model.url || "")

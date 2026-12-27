@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import org.kde.kiriflux
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -8,7 +9,7 @@ Kirigami.GlobalDrawer {
     id: root
 
     property bool isMobile: Kirigami.Settings.isMobile
-    width: settings ? settings.leftPaneWidth : 250
+    width: App.settings ? App.settings.leftPaneWidth : 250
 
     // By default, pinning it acts as a permanent left pane on desktop
     modal: isMobile
@@ -35,24 +36,24 @@ Kirigami.GlobalDrawer {
         QQC2.MenuItem {
             text: i18n("Mark All Read")
             icon.name: "mail-mark-read"
-            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 0)
+            onTriggered: App.articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 0)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18n("Mark Older Than 1 Day")
-            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 1)
+            onTriggered: App.articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 1)
         }
         QQC2.MenuItem {
             text: i18n("Mark Older Than 7 Days")
-            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 7)
+            onTriggered: App.articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 7)
         }
         QQC2.MenuItem {
             text: i18n("Mark Older Than 1 Month")
-            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 30)
+            onTriggered: App.articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 30)
         }
         QQC2.MenuItem {
             text: i18n("Mark Older Than 3 Months")
-            onTriggered: articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 90)
+            onTriggered: App.articleListModel.markScopeOlderThanDays(scopeContextMenu.targetFeedId, scopeContextMenu.targetCategoryId, 90)
         }
         QQC2.MenuSeparator {
             visible: scopeContextMenu.targetFeedId > 0
@@ -61,10 +62,10 @@ Kirigami.GlobalDrawer {
             text: i18n("Always Fetch Full Content")
             checkable: true
             visible: scopeContextMenu.targetFeedId > 0
-            checked: (articleListModel.autoFullContentRevision >= 0) && scopeContextMenu.targetFeedId > 0 && articleListModel.isAutoFullContentFeed(scopeContextMenu.targetFeedId)
+            checked: (App.articleListModel.autoFullContentRevision >= 0) && scopeContextMenu.targetFeedId > 0 && App.articleListModel.isAutoFullContentFeed(scopeContextMenu.targetFeedId)
             onTriggered: {
                 if (scopeContextMenu.targetFeedId > 0) {
-                    articleListModel.toggleAutoFullContentFeed(scopeContextMenu.targetFeedId);
+                    App.articleListModel.toggleAutoFullContentFeed(scopeContextMenu.targetFeedId);
                 }
             }
         }
@@ -115,9 +116,9 @@ Kirigami.GlobalDrawer {
                     Kirigami.Action {
                         text: i18n("Sync")
                         icon.name: "view-refresh"
-                        onTriggered: syncEngine.forceSync()
-                        tooltip: syncEngine.lastSyncTimeText
-                        displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+                        onTriggered: App.syncEngine.forceSync()
+                        tooltip: App.syncEngine.lastSyncTimeText
+                        displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
                     }
                 ]
             }
@@ -128,7 +129,7 @@ Kirigami.GlobalDrawer {
         id: sidebarListView
         Layout.fillWidth: true
         Layout.fillHeight: true
-        model: sidebarModel
+        model: App.sidebarModel
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
@@ -172,13 +173,13 @@ Kirigami.GlobalDrawer {
         id: allArticlesComponent
         QQC2.ItemDelegate {
             property var rowData: null
-            font: settings.leftPaneFont
-            highlighted: articleListModel.currentFeedId === -1 && articleListModel.currentCategoryId === -1
+            font: App.settings.leftPaneFont
+            highlighted: App.articleListModel.currentFeedId === -1 && App.articleListModel.currentCategoryId === -1
             text: rowData ? rowData.rowTitle : i18n("All Articles")
             icon.name: "view-list-details"
             onClicked: {
-                articleListModel.currentFeedId = -1;
-                articleListModel.currentCategoryId = -1;
+                App.articleListModel.currentFeedId = -1;
+                App.articleListModel.currentCategoryId = -1;
             }
         }
     }
@@ -196,11 +197,11 @@ Kirigami.GlobalDrawer {
         QQC2.ItemDelegate {
             id: categoryDelegate
             property var rowData: null
-            font: settings.leftPaneFont
-            highlighted: rowData && articleListModel.currentCategoryId === rowData.itemId
+            font: App.settings.leftPaneFont
+            highlighted: rowData && App.articleListModel.currentCategoryId === rowData.itemId
             onClicked: {
                 if (rowData) {
-                    articleListModel.currentCategoryId = rowData.itemId;
+                    App.articleListModel.currentCategoryId = rowData.itemId;
                 }
             }
 
@@ -224,7 +225,7 @@ Kirigami.GlobalDrawer {
                         anchors.fill: parent
                         onClicked: (mouse) => {
                             if (categoryDelegate.rowData) {
-                                sidebarModel.toggleCategoryExpanded(categoryDelegate.rowData.itemId);
+                                App.sidebarModel.toggleCategoryExpanded(categoryDelegate.rowData.itemId);
                             }
                             mouse.accepted = true;
                         }
@@ -252,12 +253,12 @@ Kirigami.GlobalDrawer {
         QQC2.ItemDelegate {
             id: nestedFeedDelegate
             property var rowData: null
-            font: settings.leftPaneFont
+            font: App.settings.leftPaneFont
             leftPadding: Kirigami.Units.largeSpacing * 2
-            highlighted: rowData && articleListModel.currentFeedId === rowData.itemId
+            highlighted: rowData && App.articleListModel.currentFeedId === rowData.itemId
             onClicked: {
                 if (rowData) {
-                    articleListModel.currentFeedId = rowData.itemId;
+                    App.articleListModel.currentFeedId = rowData.itemId;
                 }
             }
 
@@ -294,11 +295,11 @@ Kirigami.GlobalDrawer {
         QQC2.ItemDelegate {
             id: flatFeedDelegate
             property var rowData: null
-            font: settings.leftPaneFont
-            highlighted: rowData && articleListModel.currentFeedId === rowData.itemId
+            font: App.settings.leftPaneFont
+            highlighted: rowData && App.articleListModel.currentFeedId === rowData.itemId
             onClicked: {
                 if (rowData) {
-                    articleListModel.currentFeedId = rowData.itemId;
+                    App.articleListModel.currentFeedId = rowData.itemId;
                 }
             }
 

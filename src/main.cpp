@@ -74,8 +74,8 @@ int main(int argc, char *argv[])
                             new KirifluxImageProvider(appController.databaseManager(), &NetworkManager::instance()));
     KLocalization::setupLocalizedContext(&engine);
     
-    // Register context properties via AppController
-    appController.registerContextProperties(&engine);
+    // Register C++-owned AppController singleton before loading QML
+    AppController::setInstance(&appController);
 
     // 8. Load from explicit QRC path
     const QUrl url(QStringLiteral("qrc:/qt/qml/org/kde/kiriflux/Main.qml"));

@@ -36,3 +36,4 @@ target_link_libraries(kiriflux_core PUBLIC
 
 target_include_directories(kiriflux_core PUBLIC ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(kiriflux_core PRIVATE ${LEXBOR_INCLUDE_DIR})
+qt_extract_metatypes(kiriflux_core)

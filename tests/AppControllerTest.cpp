@@ -1,7 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <QtTest>
 #include "../src/core/AppController.h"
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
 #include "../src/core/DatabaseManager.h"
 #include "../src/core/SyncEngine.h"
 #include "kiriflux.h"
@@ -11,43 +10,41 @@ class AppControllerTest : public QObject
     Q_OBJECT
 
 private slots:
-    void initTestCase() {
+    void initTestCase()
+    {
         QStandardPaths::setTestModeEnabled(true);
-        QCoreApplication::setApplicationName("AppControllerTest");
-        DatabaseManager::instance().initWithPath(QStringLiteral(":memory:"));
+        QCoreApplication::setApplicationName(QStringLiteral("AppControllerTest"));
     }
 
-    void testInit() {
+    void testInitAndTypedAccessors()
+    {
         AppController controller;
-        // Verify init succeeds
-        QVERIFY(controller.init());
-        
-        // Verify models and SyncEngine are instantiated
+        QVERIFY(controller.init(QStringLiteral(":memory:")));
+
+        QVERIFY(controller.databaseManager() != nullptr);
         QVERIFY(controller.syncEngine() != nullptr);
         QVERIFY(controller.articleListModel() != nullptr);
         QVERIFY(controller.sidebarModel() != nullptr);
         QVERIFY(controller.readerBridge() != nullptr);
+        QCOMPARE(controller.settings(), Settings::self());
+        QVERIFY(controller.aboutData().isValid());
+
+        AppController::setInstance(&controller);
+        QCOMPARE(AppController::instance(), &controller);
+
+        controller.optimizeDatabase();
+        controller.clearImageCache();
     }
 
-    void testContextRegistration() {
-        AppController controller;
-        QVERIFY(controller.init());
-        controller.registerContextProperties(nullptr);
-        QQmlApplicationEngine engine;
-        
-        controller.registerContextProperties(&engine);
-        
-        QQmlContext* ctx = engine.rootContext();
-        QVERIFY(ctx != nullptr);
-        
-        // Check if context properties are correctly set
-        QCOMPARE(ctx->contextProperty("syncEngine").value<QObject*>(), controller.syncEngine());
-        QVERIFY(ctx->contextProperty("networkManager").value<QObject*>() != nullptr);
-        QVERIFY(ctx->contextProperty("settings").value<QObject*>() != nullptr);
-        QVERIFY(ctx->contextProperty("appAboutData").isValid());
-        QVERIFY(ctx->contextProperty("articleListModel").value<QObject*>() != nullptr);
-        QVERIFY(ctx->contextProperty("sidebarModel").value<QObject*>() != nullptr);
-        QVERIFY(ctx->contextProperty("readerBridge").value<QObject*>() != nullptr);
+    void testDestructorClearsInstance()
+    {
+        {
+            AppController controller;
+            QVERIFY(controller.init(QStringLiteral(":memory:")));
+            AppController::setInstance(&controller);
+            QCOMPARE(AppController::instance(), &controller);
+        }
+        QCOMPARE(AppController::instance(), nullptr);
     }
 };
 

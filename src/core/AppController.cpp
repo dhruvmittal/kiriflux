@@ -1,23 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AppController.h"
-#include "DatabaseManager.h"
-#include "SyncEngine.h"
 #include "ArticleListModel.h"
-#include "SidebarModel.h"
-#include "ReaderBridge.h"
+#include "DatabaseManager.h"
 #include "NetworkManager.h"
+#include "ReaderBridge.h"
+#include "SidebarModel.h"
+#include "SyncEngine.h"
 #include "kiriflux.h"
 #include <KAboutData>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QTimer>
 
+AppController *AppController::s_instance = nullptr;
+
 AppController::AppController(QObject *parent)
     : QObject(parent)
 {
 }
 
-AppController::~AppController() = default;
+AppController::~AppController()
+{
+    if (s_instance == this) {
+        s_instance = nullptr;
+    }
+}
+
+void AppController::setInstance(AppController *instance)
+{
+    s_instance = instance;
+}
+
+AppController *AppController::instance()
+{
+    return s_instance;
+}
 
 bool AppController::init(const QString &dbPath)
 {
@@ -65,17 +82,12 @@ void AppController::clearImageCache()
     NetworkManager::instance().clearCache();
 }
 
-void AppController::registerContextProperties(QQmlApplicationEngine* engine)
+Settings *AppController::settings() const
 {
-    if (!engine) return;
+    return Settings::self();
+}
 
-    QQmlContext* ctx = engine->rootContext();
-    ctx->setContextProperty(QStringLiteral("databaseManager"), m_db);
-    ctx->setContextProperty(QStringLiteral("syncEngine"), m_syncEngine);
-    ctx->setContextProperty(QStringLiteral("networkManager"), &NetworkManager::instance());
-    ctx->setContextProperty(QStringLiteral("settings"), Settings::self());
-    ctx->setContextProperty(QStringLiteral("appAboutData"), QVariant::fromValue(KAboutData::applicationData()));
-    ctx->setContextProperty(QStringLiteral("articleListModel"), m_articleListModel);
-    ctx->setContextProperty(QStringLiteral("sidebarModel"), m_sidebarModel);
-    ctx->setContextProperty(QStringLiteral("readerBridge"), m_readerBridge);
+QVariant AppController::aboutData() const
+{
+    return QVariant::fromValue(KAboutData::applicationData());
 }

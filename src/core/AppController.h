@@ -2,35 +2,48 @@
 #pragma once
 
 #include <QObject>
-#include <QQmlContext>
-#include <QQmlApplicationEngine>
+#include <QVariant>
+#include "ArticleListModel.h"
+#include "ReaderBridge.h"
+#include "SidebarModel.h"
+#include "SyncEngine.h"
+#include "kiriflux.h"
 
-class ArticleListModel;
 class DatabaseManager;
-class SidebarModel;
-class ReaderBridge;
-class SyncEngine;
 
 class AppController : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(SyncEngine *syncEngine READ syncEngine CONSTANT)
+    Q_PROPERTY(ArticleListModel *articleListModel READ articleListModel CONSTANT)
+    Q_PROPERTY(SidebarModel *sidebarModel READ sidebarModel CONSTANT)
+    Q_PROPERTY(ReaderBridge *readerBridge READ readerBridge CONSTANT)
+    Q_PROPERTY(Settings *settings READ settings CONSTANT)
+    Q_PROPERTY(QVariant aboutData READ aboutData CONSTANT)
+
 public:
     explicit AppController(QObject *parent = nullptr);
     ~AppController() override;
 
+    static void setInstance(AppController *instance);
+    static AppController *instance();
+
     bool init(const QString &dbPath = {});
-    void registerContextProperties(QQmlApplicationEngine* engine);
 
     Q_INVOKABLE void optimizeDatabase();
     Q_INVOKABLE void clearImageCache();
 
-    DatabaseManager* databaseManager() const { return m_db; }
-    SyncEngine* syncEngine() const { return m_syncEngine; }
-    ArticleListModel* articleListModel() const { return m_articleListModel; }
-    SidebarModel* sidebarModel() const { return m_sidebarModel; }
-    ReaderBridge* readerBridge() const { return m_readerBridge; }
+    DatabaseManager *databaseManager() const { return m_db; }
+    SyncEngine *syncEngine() const { return m_syncEngine; }
+    ArticleListModel *articleListModel() const { return m_articleListModel; }
+    SidebarModel *sidebarModel() const { return m_sidebarModel; }
+    ReaderBridge *readerBridge() const { return m_readerBridge; }
+    Settings *settings() const;
+    QVariant aboutData() const;
 
 private:
+    static AppController *s_instance;
+
     DatabaseManager *m_db{nullptr};
     SyncEngine *m_syncEngine{nullptr};
     ArticleListModel *m_articleListModel{nullptr};

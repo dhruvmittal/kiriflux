@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import org.kde.kiriflux
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -19,7 +20,7 @@ Kirigami.Page {
 
     function closeSearch() {
         searchField.text = "";
-        articleListModel.searchQuery = "";
+        App.articleListModel.searchQuery = "";
         root.searchVisible = false;
         articleListView.forceActiveFocus();
     }
@@ -32,14 +33,14 @@ Kirigami.Page {
 
     // In multi-column mode, give the PageRow a preferred column width.
     // In 1-pane (SingleColumn) mode, let the ColumnView fill all available space.
-    implicitWidth: (applicationWindow() && applicationWindow().layoutMode === 1) ? 0 : (settings ? settings.centerPaneWidth : 400)
+    implicitWidth: (applicationWindow() && applicationWindow().layoutMode === 1) ? 0 : (App.settings ? App.settings.centerPaneWidth : 400)
     
-    title: articleListModel.currentName
+    title: App.articleListModel.currentName
 
-    readonly property font unreadTitleFont: root.fontWithWeight(settings ? settings.articleListTitleFont : null, Font.Bold)
+    readonly property font unreadTitleFont: root.fontWithWeight(App.settings ? App.settings.articleListTitleFont : null, Font.Bold)
     readonly property font readTitleFont: root.fontWithWeight(
-        settings ? settings.articleListTitleFont : null,
-        (settings && settings.articleListTitleFont) ? settings.articleListTitleFont.weight : Font.Normal)
+        App.settings ? App.settings.articleListTitleFont : null,
+        (App.settings && App.settings.articleListTitleFont) ? App.settings.articleListTitleFont.weight : Font.Normal)
 
     function fontWithWeight(f, weight) {
         if (!f) return Qt.font({ weight: weight });
@@ -63,72 +64,72 @@ Kirigami.Page {
             checkable: true
             checked: root.searchVisible
             onTriggered: root.searchVisible ? root.closeSearch() : root.openSearch()
-            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
             id: markReadAction
             text: i18n("Mark Read")
             icon.name: "mail-mark-read"
-            visible: articleListModel.count > 0
-            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            visible: App.articleListModel.count > 0
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
             Kirigami.Action {
-                text: articleListModel.searchQuery.trim() !== "" ? i18n("All Matching Unread") : i18n("All Unread")
+                text: App.articleListModel.searchQuery.trim() !== "" ? i18n("All Matching Unread") : i18n("All Unread")
                 icon.name: "mail-mark-read"
-                onTriggered: articleListModel.markOlderThanDays(0)
+                onTriggered: App.articleListModel.markOlderThanDays(0)
             }
             Kirigami.Action {
                 text: i18n("Older than 1 day")
-                onTriggered: articleListModel.markOlderThanDays(1)
+                onTriggered: App.articleListModel.markOlderThanDays(1)
             }
             Kirigami.Action {
                 text: i18n("Older than 7 days")
-                onTriggered: articleListModel.markOlderThanDays(7)
+                onTriggered: App.articleListModel.markOlderThanDays(7)
             }
             Kirigami.Action {
                 text: i18n("Older than 1 month")
-                onTriggered: articleListModel.markOlderThanDays(30)
+                onTriggered: App.articleListModel.markOlderThanDays(30)
             }
             Kirigami.Action {
                 text: i18n("Older than 3 months")
-                onTriggered: articleListModel.markOlderThanDays(90)
+                onTriggered: App.articleListModel.markOlderThanDays(90)
             }
         },
         Kirigami.Action {
             id: filterAction
-            text: articleListModel.filterMode === "starred" ? i18n("Starred") : (articleListModel.filterMode === "unread" ? i18n("Unread") : i18n("All"))
-            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
-            icon.name: articleListModel.filterMode === "starred" ? "favorite" : (articleListModel.filterMode === "unread" ? "mail-unread" : "view-list-details")
+            text: App.articleListModel.filterMode === "starred" ? i18n("Starred") : (App.articleListModel.filterMode === "unread" ? i18n("Unread") : i18n("All"))
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            icon.name: App.articleListModel.filterMode === "starred" ? "favorite" : (App.articleListModel.filterMode === "unread" ? "mail-unread" : "view-list-details")
             Kirigami.Action {
                 text: i18n("All")
                 icon.name: "view-list-details"
                 checkable: true
-                checked: articleListModel.filterMode === "all"
-                onTriggered: articleListModel.filterMode = "all"
+                checked: App.articleListModel.filterMode === "all"
+                onTriggered: App.articleListModel.filterMode = "all"
             }
             Kirigami.Action {
                 text: i18n("Unread")
                 icon.name: "mail-unread"
                 checkable: true
-                checked: articleListModel.filterMode === "unread"
-                onTriggered: articleListModel.filterMode = "unread"
+                checked: App.articleListModel.filterMode === "unread"
+                onTriggered: App.articleListModel.filterMode = "unread"
             }
             Kirigami.Action {
                 text: i18n("Starred")
                 icon.name: "favorite"
                 checkable: true
-                checked: articleListModel.filterMode === "starred"
-                onTriggered: articleListModel.filterMode = "starred"
+                checked: App.articleListModel.filterMode === "starred"
+                onTriggered: App.articleListModel.filterMode = "starred"
             }
         }
     ]
 
     // Function to select and open an article (reused by click and shortcuts)
     function openArticle(index) {
-        if (index < 0 || index >= articleListModel.count) return;
+        if (index < 0 || index >= App.articleListModel.count) return;
         
         articleListView.currentIndex = index
-        articleListModel.selectArticle(index, !articleListModel.continuousFlow);
-        if (articleListModel.continuousFlow) {
+        App.articleListModel.selectArticle(index, !App.articleListModel.continuousFlow);
+        if (App.articleListModel.continuousFlow) {
             root.articleViewPage.scrollToArticleIndex(index);
         }
 
@@ -139,13 +140,13 @@ Kirigami.Page {
         }
 
         // Automatic Read Marking: On Open (MVVM #4 follow-up)
-        if (settings.markAsReadOnOpen && articleListModel.activeIsUnread) {
-            articleListModel.markAsRead(index, true);
+        if (App.settings.markAsReadOnOpen && App.articleListModel.activeIsUnread) {
+            App.articleListModel.markAsRead(index, true);
         }
 
         // Per-feed Sticky Full Content (explicit opens only; never on passive Continuous Flow scroll)
-        if (!articleListModel.continuousFlow && syncEngine) {
-            syncEngine.fetchFullContentIfAuto(articleListModel.activeArticleId, articleListModel.activeFeedId);
+        if (!App.articleListModel.continuousFlow && App.syncEngine) {
+            App.syncEngine.fetchFullContentIfAuto(App.articleListModel.activeArticleId, App.articleListModel.activeFeedId);
         }
     }
 
@@ -165,7 +166,7 @@ Kirigami.Page {
         enabled: applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true
         onActivated: {
             let nextIndex = articleListView.currentIndex + 1;
-            if (nextIndex < articleListModel.count) {
+            if (nextIndex < App.articleListModel.count) {
                 root.openArticle(nextIndex);
             }
         }
@@ -182,22 +183,22 @@ Kirigami.Page {
     }
 
     Connections {
-        target: articleListModel
+        target: App.articleListModel
         function onModelReset() { 
             articleListView.beginProgrammaticScroll(true);
             articleListView.currentIndex = -1;
             articleListView.positionViewAtIndex(0, ListView.Beginning);
             articleListView.lastContentY = articleListView.contentY;
             
-            if (settings && settings.closeReadingPaneOnReset) {
+            if (App.settings && App.settings.closeReadingPaneOnReset) {
                 if (applicationWindow().pageStack.depth > 1) {
                     applicationWindow().pageStack.pop();
                 }
                 if (root.articleViewPage) {
                     root.articleViewPage.clearArticle();
                 }
-            } else if (articleListModel.continuousFlow && root.articleViewPage) {
-                if (articleListModel.count > 0) {
+            } else if (App.articleListModel.continuousFlow && root.articleViewPage) {
+                if (App.articleListModel.count > 0) {
                     root.articleViewPage.setActiveArticle(0);
                     root.articleViewPage.scrollToArticleIndex(0);
                 } else {
@@ -227,7 +228,7 @@ Kirigami.Page {
                 delaySearch: true
                 autoAccept: true
                 placeholderText: i18n("Search title, author, content…")
-                onAccepted: articleListModel.searchQuery = text
+                onAccepted: App.articleListModel.searchQuery = text
                 Keys.onEscapePressed: root.closeSearch()
             }
 
@@ -256,7 +257,7 @@ Kirigami.Page {
 
             ListView {
                 id: articleListView
-                model: articleListModel
+                model: App.articleListModel
                 currentIndex: -1
                 highlightFollowsCurrentItem: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -341,8 +342,8 @@ Kirigami.Page {
                         scrolledDown = false;
                         scrollMarkTimer.stop();
                     }
-                    if (!settings || !settings.markAsReadOnScroll) return;
-                    if (articleListModel.searchQuery.trim() !== "") return;
+                    if (!App.settings || !App.settings.markAsReadOnScroll) return;
+                    if (App.articleListModel.searchQuery.trim() !== "") return;
                     if (contentY <= originY) return;
                     if (scrolledDown) {
                         scrollMarkTimer.restart();
@@ -354,9 +355,9 @@ Kirigami.Page {
                     interval: 300
                     repeat: false
                     onTriggered: {
-                        if (!settings || !settings.markAsReadOnScroll) return;
+                        if (!App.settings || !App.settings.markAsReadOnScroll) return;
                         if (!articleListView.userScrolled || !articleListView.scrolledDown || articleListView.programmaticScroll) return;
-                        if (articleListModel.searchQuery.trim() !== "") return;
+                        if (App.articleListModel.searchQuery.trim() !== "") return;
                         let topY = articleListView.contentY;
                         // Try sampling a few pixels down to hit a valid delegate bounds
                         let topIndex = articleListView.indexAt(articleListView.width / 2, topY + 10);
@@ -365,7 +366,7 @@ Kirigami.Page {
                         }
                         
                         if (topIndex > 0) {
-                            articleListModel.markReadUpTo(topIndex);
+                            App.articleListModel.markReadUpTo(topIndex);
                         }
                     }
                 }
@@ -391,7 +392,7 @@ Kirigami.Page {
                             spacing: Kirigami.Units.smallSpacing
 
                             Rectangle {
-                                width: 8; height: 8; radius: 4
+                                implicitWidth: 8; implicitHeight: 8; radius: 4
                                 color: delegate.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.highlightColor
                                 opacity: model.status === "unread" ? 1 : 0
                                 Layout.alignment: Qt.AlignVCenter
@@ -418,8 +419,8 @@ Kirigami.Page {
                                 textFormat: Text.PlainText
                                 font: model.status === "unread" ? root.unreadTitleFont : root.readTitleFont
                                 elide: Text.ElideRight
-                                maximumLineCount: settings ? settings.titleLines : 1
-                                wrapMode: (settings && settings.titleLines > 1) ? Text.WordWrap : Text.NoWrap
+                                maximumLineCount: App.settings ? App.settings.titleLines : 1
+                                wrapMode: (App.settings && App.settings.titleLines > 1) ? Text.WordWrap : Text.NoWrap
                                 Layout.fillWidth: true
                                 color: delegate.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
                             }
@@ -427,7 +428,7 @@ Kirigami.Page {
                             QQC2.Label {
                                 text: {
                                     let parts = [];
-                                    if (articleListModel.currentFeedId === -1 && model.feedTitle)
+                                    if (App.articleListModel.currentFeedId === -1 && model.feedTitle)
                                         parts.push(model.feedTitle);
                                     if (model.author && model.author !== model.feedTitle)
                                         parts.push(model.author);
@@ -435,7 +436,7 @@ Kirigami.Page {
                                         parts.push(model.formattedDate);
                                     return parts.join(" • ");
                                 }
-                                font: settings.articleListInfoFont
+                                font: App.settings.articleListInfoFont
                                 opacity: delegate.highlighted ? 0.85 : 0.65
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -459,10 +460,10 @@ Kirigami.Page {
                     anchors.centerIn: parent
                     width: parent.width - Kirigami.Units.largeSpacing * 4
                     visible: articleListView.count === 0
-                    icon.name: articleListModel.filterMode === "starred" ? "favorite" : "mail-mark-read"
-                    text: articleListModel.filterMode === "starred"
+                    icon.name: App.articleListModel.filterMode === "starred" ? "favorite" : "mail-mark-read"
+                    text: App.articleListModel.filterMode === "starred"
                         ? i18n("No starred articles")
-                        : (articleListModel.filterMode === "unread" ? i18n("No unread articles") : i18n("No articles"))
+                        : (App.articleListModel.filterMode === "unread" ? i18n("No unread articles") : i18n("No articles"))
                 }
             }
         }

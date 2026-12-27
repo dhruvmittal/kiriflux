@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import org.kde.kiriflux
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -19,17 +20,17 @@ QQC2.Dialog {
     property string initialApiKey: ""
 
     onOpened: {
-        initialApiUrl = settings.apiUrl;
-        initialApiKey = settings.apiKey;
+        initialApiUrl = App.settings.apiUrl;
+        initialApiKey = App.settings.apiKey;
     }
 
     onAccepted: {
-        settings.save();
-        syncEngine.onSettingsSaved(initialApiUrl, initialApiKey);
+        App.settings.save();
+        App.syncEngine.onSettingsSaved(initialApiUrl, initialApiKey);
     }
 
     onRejected: {
-        settings.load();
+        App.settings.load();
     }
 
     component FontPicker : RowLayout {
@@ -181,9 +182,9 @@ QQC2.Dialog {
                         QQC2.TextField {
                             id: apiUrlField
                             placeholderText: "https://miniflux.example.com"
-                            text: settings.apiUrl
+                            text: App.settings.apiUrl
                             Layout.fillWidth: true
-                            onTextEdited: settings.apiUrl = text
+                            onTextEdited: App.settings.apiUrl = text
                         }
                         
                         SettingLabel { text: i18n("API Key") }
@@ -191,9 +192,9 @@ QQC2.Dialog {
                             id: apiKeyField
                             placeholderText: i18n("Your Miniflux API Key")
                             echoMode: QQC2.TextField.Password
-                            text: settings.apiKey
+                            text: App.settings.apiKey
                             Layout.fillWidth: true
-                            onTextEdited: settings.apiKey = text
+                            onTextEdited: App.settings.apiKey = text
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -210,9 +211,9 @@ QQC2.Dialog {
                                 id: intervalSpin
                                 from: 1
                                 to: 1440
-                                value: settings.syncInterval
+                                value: App.settings.syncInterval
                                 Layout.fillWidth: true
-                                onValueModified: settings.syncInterval = value
+                                onValueModified: App.settings.syncInterval = value
                             }
                             QQC2.Label { text: i18n("minutes") }
                         }
@@ -232,9 +233,9 @@ QQC2.Dialog {
                         QQC2.CheckBox {
                             id: lazyLoadingCheck
                             text: i18n("Load articles dynamically while scrolling")
-                            checked: settings.lazyLoadingEnabled
+                            checked: App.settings.lazyLoadingEnabled
                             Layout.fillWidth: true
-                            onToggled: settings.lazyLoadingEnabled = checked
+                            onToggled: App.settings.lazyLoadingEnabled = checked
                         }
 
                         SettingLabel { text: i18n("Batch Size") }
@@ -245,9 +246,9 @@ QQC2.Dialog {
                                 from: 10
                                 to: 500
                                 stepSize: 10
-                                value: settings.lazyLoadingBatchSize
+                                value: App.settings.lazyLoadingBatchSize
                                 Layout.fillWidth: true
-                                onValueModified: settings.lazyLoadingBatchSize = value
+                                onValueModified: App.settings.lazyLoadingBatchSize = value
                             }
                             QQC2.Label { text: i18n("articles") }
                         }
@@ -256,9 +257,9 @@ QQC2.Dialog {
                         QQC2.CheckBox {
                             id: prefetchCheck
                             text: i18n("Background Image Pre-fetching")
-                            checked: settings.preFetchImages
+                            checked: App.settings.preFetchImages
                             Layout.fillWidth: true
-                            onToggled: settings.preFetchImages = checked
+                            onToggled: App.settings.preFetchImages = checked
                         }
 
                         SettingLabel { text: i18n("Cache Size") }
@@ -269,9 +270,9 @@ QQC2.Dialog {
                                 from: 32
                                 to: 4096
                                 stepSize: 32
-                                value: settings.cacheSizeMB
+                                value: App.settings.cacheSizeMB
                                 Layout.fillWidth: true
-                                onValueModified: settings.cacheSizeMB = value
+                                onValueModified: App.settings.cacheSizeMB = value
                             }
                             QQC2.Label { text: i18n("MB") }
                         }
@@ -282,17 +283,17 @@ QQC2.Dialog {
                             spacing: Kirigami.Units.smallSpacing
                             QQC2.CheckBox {
                                 text: i18n("Automatically purge old read articles")
-                                checked: settings.autoPruneEnabled
-                                onToggled: settings.autoPruneEnabled = checked
+                                checked: App.settings.autoPruneEnabled
+                                onToggled: App.settings.autoPruneEnabled = checked
                             }
                             RowLayout {
-                                enabled: settings.autoPruneEnabled
+                                enabled: App.settings.autoPruneEnabled
                                 QQC2.Label { text: i18n("Keep read articles for:") }
                                 QQC2.SpinBox {
                                     from: 1
                                     to: 365
-                                    value: settings.pruneAfterDays
-                                    onValueModified: settings.pruneAfterDays = value
+                                    value: App.settings.pruneAfterDays
+                                    onValueModified: App.settings.pruneAfterDays = value
                                 }
                                 QQC2.Label { text: i18n("days") }
                             }
@@ -310,7 +311,7 @@ QQC2.Dialog {
                                 text: i18n("Optimize Database Now")
                                 icon.name: "database-index"
                                 onClicked: {
-                                    databaseManager.optimizeDatabase();
+                                    App.optimizeDatabase();
                                     applicationWindow().showPassiveNotification(i18n("Database optimized and vacuumed successfully."))
                                 }
                             }
@@ -327,18 +328,18 @@ QQC2.Dialog {
                         QQC2.CheckBox {
                             id: markOpenCheck
                             text: i18n("Mark article as read when opened")
-                            checked: settings.markAsReadOnOpen
+                            checked: App.settings.markAsReadOnOpen
                             Layout.fillWidth: true
-                            onToggled: settings.markAsReadOnOpen = checked
+                            onToggled: App.settings.markAsReadOnOpen = checked
                         }
 
                         SettingLabel { text: i18n("On Scroll") }
                         QQC2.CheckBox {
                             id: markScrollCheck
                             text: i18n("Mark article as read when scrolled past top")
-                            checked: settings.markAsReadOnScroll
+                            checked: App.settings.markAsReadOnScroll
                             Layout.fillWidth: true
-                            onToggled: settings.markAsReadOnScroll = checked
+                            onToggled: App.settings.markAsReadOnScroll = checked
                         }
                     }
 
@@ -348,18 +349,18 @@ QQC2.Dialog {
                         QQC2.CheckBox {
                             id: readerModeCheck
                             text: i18n("Use Native Reader Mode (No Chromium)")
-                            checked: settings.useReaderMode
+                            checked: App.settings.useReaderMode
                             Layout.fillWidth: true
-                            onToggled: settings.useReaderMode = checked
+                            onToggled: App.settings.useReaderMode = checked
                         }
 
                         SettingLabel { text: i18n("Reading Pane") }
                         QQC2.CheckBox {
                             id: closeReadingPaneCheck
                             text: i18n("Close reading pane when switching filters or feeds")
-                            checked: settings.closeReadingPaneOnReset
+                            checked: App.settings.closeReadingPaneOnReset
                             Layout.fillWidth: true
-                            onToggled: settings.closeReadingPaneOnReset = checked
+                            onToggled: App.settings.closeReadingPaneOnReset = checked
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -373,9 +374,9 @@ QQC2.Dialog {
                         QQC2.CheckBox {
                             id: showLabelsCheck
                             text: i18n("Show labels in toolbars")
-                            checked: settings.showToolbarLabels
+                            checked: App.settings.showToolbarLabels
                             Layout.fillWidth: true
-                            onToggled: settings.showToolbarLabels = checked
+                            onToggled: App.settings.showToolbarLabels = checked
                         }
                     }
 
@@ -386,9 +387,9 @@ QQC2.Dialog {
                             id: leftPaneWidthSpin
                             from: 100
                             to: 600
-                            value: settings.leftPaneWidth
+                            value: App.settings.leftPaneWidth
                             Layout.fillWidth: true
-                            onValueModified: settings.leftPaneWidth = value
+                            onValueModified: App.settings.leftPaneWidth = value
                         }
 
                         SettingLabel { text: i18n("Center Pane Width") }
@@ -396,9 +397,9 @@ QQC2.Dialog {
                             id: centerPaneWidthSpin
                             from: 200
                             to: 1000
-                            value: settings.centerPaneWidth
+                            value: App.settings.centerPaneWidth
                             Layout.fillWidth: true
-                            onValueModified: settings.centerPaneWidth = value
+                            onValueModified: App.settings.centerPaneWidth = value
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -420,10 +421,10 @@ QQC2.Dialog {
                             delegate: FontPicker {
                                 required property var modelData
                                 labelText: modelData.label
-                                fontValue: settings[modelData.key]
+                                fontValue: App.settings[modelData.key]
                                 onChooseClicked: {
                                     settingsDialog.currentFontProperty = modelData.key;
-                                    fontDialog.selectedFont = settings[modelData.key];
+                                    fontDialog.selectedFont = App.settings[modelData.key];
                                     fontDialog.open();
                                 }
                             }
@@ -440,7 +441,7 @@ QQC2.Dialog {
         title: i18n("Select Font")
         onAccepted: {
             if (currentFontProperty) {
-                settings[currentFontProperty] = selectedFont;
+                App.settings[currentFontProperty] = selectedFont;
             }
         }
     }
@@ -450,7 +451,7 @@ QQC2.Dialog {
         title: i18n("Clear Cache")
         text: i18n("Are you sure you want to clear the image cache? This will redownload images when articles are viewed.")
         buttons: MessageDialog.Ok | MessageDialog.Cancel
-        onAccepted: networkManager.clearCache()
+        onAccepted: App.clearImageCache()
     }
 
     MessageDialog {
@@ -459,7 +460,7 @@ QQC2.Dialog {
         text: i18n("This will clear your local article cache and pending offline changes, then re-download unread and starred articles from Miniflux. Continue?")
         buttons: MessageDialog.Ok | MessageDialog.Cancel
         onAccepted: {
-            syncEngine.resetAndResync();
+            App.syncEngine.resetAndResync();
             settingsDialog.close();
         }
     }

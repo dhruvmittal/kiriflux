@@ -10,6 +10,8 @@ qt_add_executable(kiriflux
 # Ahead-of-Time QML compilation and embedding
 qt_add_qml_module(kiriflux
     URI org.kde.kiriflux
+    SOURCES
+        QmlTypes.h
     QML_FILES
         Main.qml
         SettingsPage.qml

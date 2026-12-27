@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import org.kde.kiriflux
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls as QQC2
-import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
 import Qt.labs.platform as Platform
@@ -54,14 +54,14 @@ Kirigami.ApplicationWindow {
                 sourceComponent: Kirigami.AboutItem {
                     getInvolvedUrl: ""
                     donateUrl: ""
-                    aboutData: appAboutData
+                    aboutData: App.aboutData
                 }
             }
         }
     }
 
     Connections {
-        target: syncEngine
+        target: App.syncEngine
         function onArticleBookmarkToggled(entryId) {
              root.showPassiveNotification(i18n("Article star status updated."));
         }
@@ -71,13 +71,13 @@ Kirigami.ApplicationWindow {
     }
 
     Connections {
-        target: articleListModel
+        target: App.articleListModel
         function onBulkMarkedRead(count) {
             root.showPassiveNotification(
                 i18np("Marked 1 article as read", "Marked %1 articles as read", count),
                 "long",
                 i18n("Undo"),
-                function() { articleListModel.undoLastBulkMarkRead(); }
+                function() { App.articleListModel.undoLastBulkMarkRead(); }
             );
         }
     }
@@ -112,7 +112,7 @@ Kirigami.ApplicationWindow {
                 text: i18n("&Sync Now")
                 icon.name: "view-refresh"
                 shortcut: "Ctrl+R"
-                onTriggered: syncEngine.forceSync()
+                onTriggered: App.syncEngine.forceSync()
             }
             Platform.MenuSeparator {}
             Platform.MenuItem {
@@ -152,28 +152,28 @@ Kirigami.ApplicationWindow {
                 Platform.MenuItem {
                     text: i18n("1 Line")
                     checkable: true
-                    checked: settings.titleLines === 1
+                    checked: App.settings.titleLines === 1
                     onTriggered: {
-                        settings.titleLines = 1;
-                        settings.save();
+                        App.settings.titleLines = 1;
+                        App.settings.save();
                     }
                 }
                 Platform.MenuItem {
                     text: i18n("2 Lines")
                     checkable: true
-                    checked: settings.titleLines === 2
+                    checked: App.settings.titleLines === 2
                     onTriggered: {
-                        settings.titleLines = 2;
-                        settings.save();
+                        App.settings.titleLines = 2;
+                        App.settings.save();
                     }
                 }
                 Platform.MenuItem {
                     text: i18n("3 Lines")
                     checkable: true
-                    checked: settings.titleLines === 3
+                    checked: App.settings.titleLines === 3
                     onTriggered: {
-                        settings.titleLines = 3;
-                        settings.save();
+                        App.settings.titleLines = 3;
+                        App.settings.save();
                     }
                 }
             }
@@ -183,18 +183,18 @@ Kirigami.ApplicationWindow {
             Platform.MenuItem {
                 text: i18n("Use Native Reader Mode")
                 checkable: true
-                checked: settings.useReaderMode
+                checked: App.settings.useReaderMode
                 onTriggered: {
-                    settings.useReaderMode = !settings.useReaderMode;
-                    settings.save();
+                    App.settings.useReaderMode = !App.settings.useReaderMode;
+                    App.settings.save();
                 }
             }
 
             Platform.MenuItem {
                 text: i18n("Continuous Flow")
                 checkable: true
-                checked: articleListModel.continuousFlow
-                onTriggered: articleListModel.toggleContinuousFlow()
+                checked: App.articleListModel.continuousFlow
+                onTriggered: App.articleListModel.toggleContinuousFlow()
             }
 
             Platform.MenuSeparator {}
@@ -203,8 +203,8 @@ Kirigami.ApplicationWindow {
                 text: i18n("&All Articles")
                 icon.name: "view-list-details"
                 onTriggered: {
-                    articleListModel.currentFeedId = -1;
-                    articleListModel.currentCategoryId = -1;
+                    App.articleListModel.currentFeedId = -1;
+                    App.articleListModel.currentCategoryId = -1;
                 }
             }
         }
@@ -249,7 +249,7 @@ Kirigami.ApplicationWindow {
     Shortcut {
         sequence: "R"
         enabled: root.singleKeyShortcutsEnabled
-        onActivated: syncEngine.forceSync()
+        onActivated: App.syncEngine.forceSync()
     }
 
     Shortcut {
@@ -267,30 +267,30 @@ Kirigami.ApplicationWindow {
 
     Shortcut {
         sequence: "Alt+1"
-        onActivated: articleListModel.filterMode = "all"
+        onActivated: App.articleListModel.filterMode = "all"
     }
     Shortcut {
         sequence: "Alt+2"
-        onActivated: articleListModel.filterMode = "unread"
+        onActivated: App.articleListModel.filterMode = "unread"
     }
     Shortcut {
         sequence: "Alt+3"
-        onActivated: articleListModel.filterMode = "starred"
+        onActivated: App.articleListModel.filterMode = "starred"
     }
 
     Shortcut {
         sequence: "N"
         enabled: root.singleKeyShortcutsEnabled
         onActivated: {
-            settings.useReaderMode = !settings.useReaderMode;
-            settings.save();
+            App.settings.useReaderMode = !App.settings.useReaderMode;
+            App.settings.save();
         }
     }
 
     Shortcut {
         sequence: "C"
         enabled: root.singleKeyShortcutsEnabled
-        onActivated: articleListModel.toggleContinuousFlow()
+        onActivated: App.articleListModel.toggleContinuousFlow()
     }
 
     Shortcut {
@@ -315,10 +315,10 @@ Kirigami.ApplicationWindow {
         sequence: "Shift+J"
         enabled: root.singleKeyShortcutsEnabled
         onActivated: {
-            let nextId = sidebarModel.getNextCategoryId(articleListModel.currentCategoryId)
+            let nextId = App.sidebarModel.getNextCategoryId(App.articleListModel.currentCategoryId)
             if (nextId !== -1) {
-                articleListModel.currentCategoryId = nextId
-                articleListModel.currentFeedId = -1
+                App.articleListModel.currentCategoryId = nextId
+                App.articleListModel.currentFeedId = -1
             }
         }
     }
@@ -326,10 +326,10 @@ Kirigami.ApplicationWindow {
         sequence: "Shift+K"
         enabled: root.singleKeyShortcutsEnabled
         onActivated: {
-            let prevId = sidebarModel.getPreviousCategoryId(articleListModel.currentCategoryId)
+            let prevId = App.sidebarModel.getPreviousCategoryId(App.articleListModel.currentCategoryId)
             if (prevId !== -1) {
-                articleListModel.currentCategoryId = prevId
-                articleListModel.currentFeedId = -1
+                App.articleListModel.currentCategoryId = prevId
+                App.articleListModel.currentFeedId = -1
             }
         }
     }
@@ -337,7 +337,7 @@ Kirigami.ApplicationWindow {
     Shortcut {
         sequence: "Shift+A"
         enabled: root.singleKeyShortcutsEnabled
-        onActivated: articleListModel.markAllAsRead()
+        onActivated: App.articleListModel.markAllAsRead()
     }
 
     // ── Pre-instantiated Pages ─────────────────────────────────────
@@ -364,7 +364,7 @@ Kirigami.ApplicationWindow {
         height: 3
         z: 99999
         readonly property bool windowVisibleForAnim: root.visible && root.visibility !== Window.Minimized && Qt.application.state === Qt.ApplicationActive
-        visible: syncEngine.isSyncing && root.visible && root.visibility !== Window.Minimized
+        visible: App.syncEngine.isSyncing && root.visible && root.visibility !== Window.Minimized
 
         Rectangle {
             id: progressIndicator
@@ -378,7 +378,7 @@ Kirigami.ApplicationWindow {
                 from: -progressIndicator.width
                 to: root.width
                 duration: 1000
-                running: syncEngine.isSyncing && syncProgressOverlay.windowVisibleForAnim
+                running: App.syncEngine.isSyncing && syncProgressOverlay.windowVisibleForAnim
             }
         }
     }

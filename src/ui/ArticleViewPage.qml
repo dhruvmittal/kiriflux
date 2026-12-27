@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import org.kde.kiriflux
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -19,16 +20,16 @@ Kirigami.Page {
     signal activeIndexChanged(int index)
 
     // Properties bound directly to C++-owned active article state in ArticleListModel
-    readonly property string articleTitle: articleListModel.hasActiveArticle ? articleListModel.activeTitle : ""
-    readonly property string articleContent: articleListModel.hasActiveArticle ? articleListModel.activeContent : ""
-    readonly property string feedTitle: articleListModel.hasActiveArticle ? articleListModel.activeFeedTitle : ""
-    readonly property string author: articleListModel.hasActiveArticle ? articleListModel.activeAuthor : ""
-    readonly property var publishedAt: articleListModel.hasActiveArticle ? articleListModel.activePublishedAt : null
-    readonly property bool isUnread: articleListModel.hasActiveArticle ? articleListModel.activeIsUnread : false
-    readonly property bool isStarred: articleListModel.hasActiveArticle ? articleListModel.activeIsStarred : false
-    readonly property string articleUrl: articleListModel.hasActiveArticle ? articleListModel.activeUrl : ""
-    readonly property var articleId: articleListModel.hasActiveArticle ? articleListModel.activeArticleId : null
-    readonly property var articleFeedId: articleListModel.hasActiveArticle ? articleListModel.activeFeedId : null
+    readonly property string articleTitle: App.articleListModel.hasActiveArticle ? App.articleListModel.activeTitle : ""
+    readonly property string articleContent: App.articleListModel.hasActiveArticle ? App.articleListModel.activeContent : ""
+    readonly property string feedTitle: App.articleListModel.hasActiveArticle ? App.articleListModel.activeFeedTitle : ""
+    readonly property string author: App.articleListModel.hasActiveArticle ? App.articleListModel.activeAuthor : ""
+    readonly property var publishedAt: App.articleListModel.hasActiveArticle ? App.articleListModel.activePublishedAt : null
+    readonly property bool isUnread: App.articleListModel.hasActiveArticle ? App.articleListModel.activeIsUnread : false
+    readonly property bool isStarred: App.articleListModel.hasActiveArticle ? App.articleListModel.activeIsStarred : false
+    readonly property string articleUrl: App.articleListModel.hasActiveArticle ? App.articleListModel.activeUrl : ""
+    readonly property var articleId: App.articleListModel.hasActiveArticle ? App.articleListModel.activeArticleId : null
+    readonly property var articleFeedId: App.articleListModel.hasActiveArticle ? App.articleListModel.activeFeedId : null
     property string hoveredLinkUrl: ""
 
     readonly property int maxReaderWidth: 760
@@ -37,7 +38,7 @@ Kirigami.Page {
     readonly property bool lightboxOpen: imageLightbox.opened || videoLightbox.opened
 
     // Avoid WebEngineView.settings shadowing the root context "settings" object
-    readonly property var appSettings: settings
+    readonly property var appSettings: App.settings
 
     readonly property color themedTextColor: Kirigami.Theme.textColor
     readonly property color themedBgColor: Kirigami.Theme.backgroundColor
@@ -51,7 +52,7 @@ Kirigami.Page {
     readonly property color flowCardBorderColor: Qt.rgba(themedTextColor.r, themedTextColor.g, themedTextColor.b, isDarkTheme ? 0.10 : 0.12)
 
     function toProviderImageUrl(url, maxWidth) {
-        return readerBridge.toProviderImageUrl(url, maxWidth !== undefined ? maxWidth : 0);
+        return App.readerBridge.toProviderImageUrl(url, maxWidth !== undefined ? maxWidth : 0);
     }
 
     function parseVideoLink(link) {
@@ -69,7 +70,7 @@ Kirigami.Page {
         if (!link) return "";
         let s = String(link);
         if (s.startsWith("kiriflux-img:")) {
-            return readerBridge.resolveUrl(s, baseUrl || "");
+            return App.readerBridge.resolveUrl(s, baseUrl || "");
         }
         if (s.startsWith("kiriflux-video:")) {
             let info = root.parseVideoLink(s);
@@ -84,7 +85,7 @@ Kirigami.Page {
             ? Math.min(maxImgWidth, root.maxMediaWidth)
             : root.maxMediaWidth;
         let effId = (articleId !== undefined && articleId !== null) ? articleId : 0;
-        return readerBridge.parseArticle(
+        return App.readerBridge.parseArticle(
             effId,
             html || "",
             effBaseUrl || "",
@@ -162,7 +163,7 @@ Kirigami.Page {
         let effBaseUrl = (baseUrl !== undefined && baseUrl !== null) ? String(baseUrl) : String(root.articleUrl || "");
         if (s.startsWith("kiriflux-img:")) {
             root.hoveredLinkUrl = "";
-            let clickedSrc = readerBridge.resolveUrl(s, effBaseUrl);
+            let clickedSrc = App.readerBridge.resolveUrl(s, effBaseUrl);
             root.openImageGallery(gallery || [], clickedSrc);
         } else if (s.startsWith("kiriflux-video:")) {
             let info = root.parseVideoLink(s);
@@ -170,7 +171,7 @@ Kirigami.Page {
                 root.openVideoBlock(info);
             }
         } else if (s) {
-            let yt = readerBridge.extractYouTubeInfo(s);
+            let yt = App.readerBridge.extractYouTubeInfo(s);
             if (yt && yt.embedUrl) {
                 root.hoveredLinkUrl = "";
                 videoLightbox.open(yt.embedUrl, yt.openUrl, i18n("YouTube Video"), "iframe");
@@ -182,8 +183,8 @@ Kirigami.Page {
 
     function findRowById(id) {
         if (id === null || id === undefined) return -1;
-        for (let i = 0; i < articleListModel.count; ++i) {
-            if (articleListModel.idAt(i) === id) {
+        for (let i = 0; i < App.articleListModel.count; ++i) {
+            if (App.articleListModel.idAt(i) === id) {
                 return i;
             }
         }
@@ -191,8 +192,8 @@ Kirigami.Page {
     }
 
     function setActiveArticle(index) {
-        if (index < 0 || index >= articleListModel.count) return;
-        articleListModel.selectArticle(index, !articleListModel.continuousFlow);
+        if (index < 0 || index >= App.articleListModel.count) return;
+        App.articleListModel.selectArticle(index, !App.articleListModel.continuousFlow);
     }
 
     function scrollToArticleIndex(index) {
@@ -203,12 +204,12 @@ Kirigami.Page {
 
     function clearArticle() {
         root.hoveredLinkUrl = "";
-        articleListModel.clearActiveArticle();
+        App.articleListModel.clearActiveArticle();
     }
 
     function resyncActiveCardMetadata() {
-        if (!articleListModel.continuousFlow) return;
-        if (articleListModel.count === 0) {
+        if (!App.articleListModel.continuousFlow) return;
+        if (App.articleListModel.count === 0) {
             root.clearArticle();
             return;
         }
@@ -220,7 +221,7 @@ Kirigami.Page {
         }
         if (continuousFlowLoader.status === Loader.Ready && continuousFlowLoader.item) {
             let topIndex = continuousFlowLoader.item.sampleActiveIndex();
-            if (topIndex >= 0 && topIndex < articleListModel.count) {
+            if (topIndex >= 0 && topIndex < App.articleListModel.count) {
                 continuousFlowLoader.item.lastSyncedFlowIndex = topIndex;
                 root.setActiveArticle(topIndex);
                 return;
@@ -233,24 +234,24 @@ Kirigami.Page {
     }
 
     function updateActiveView() {
-        if (articleListModel.continuousFlow) return;
-        if (settings && settings.useReaderMode && readerModeLoader.item) {
+        if (App.articleListModel.continuousFlow) return;
+        if (App.settings && App.settings.useReaderMode && readerModeLoader.item) {
             readerModeLoader.item.resetScroll();
-        } else if (settings && !settings.useReaderMode) {
+        } else if (App.settings && !App.settings.useReaderMode) {
             webArticleView.updateContent();
         }
     }
 
     Connections {
-        target: articleListModel
+        target: App.articleListModel
         function onActiveArticleChanged() {
             root.hoveredLinkUrl = "";
-            if (articleListModel.hasActiveArticle && !articleListModel.continuousFlow) {
+            if (App.articleListModel.hasActiveArticle && !App.articleListModel.continuousFlow) {
                 root.updateActiveView();
             }
         }
         function onActiveContentChanged() {
-            if (articleListModel.hasActiveArticle && !articleListModel.continuousFlow) {
+            if (App.articleListModel.hasActiveArticle && !App.articleListModel.continuousFlow) {
                 root.updateActiveView();
             }
         }
@@ -258,23 +259,23 @@ Kirigami.Page {
             if (continuousFlowLoader.item) {
                 continuousFlowLoader.item.resetScrollState();
             }
-            if (articleListModel.continuousFlow) {
+            if (App.articleListModel.continuousFlow) {
                 if (root.articleId !== null) {
                     let idx = root.findRowById(root.articleId);
                     if (idx >= 0) {
                         root.scrollToArticleIndex(idx);
-                    } else if (articleListModel.count > 0) {
+                    } else if (App.articleListModel.count > 0) {
                         root.setActiveArticle(0);
                         root.scrollToArticleIndex(0);
                     }
-                } else if (articleListModel.count > 0) {
+                } else if (App.articleListModel.count > 0) {
                     root.setActiveArticle(0);
                     root.scrollToArticleIndex(0);
                 }
             } else if (root.articleId !== null) {
                 Qt.callLater(function() {
-                    if (articleListModel.continuousFlow || root.articleId === null) return;
-                    articleListModel.hydrateActiveContent();
+                    if (App.articleListModel.continuousFlow || root.articleId === null) return;
+                    App.articleListModel.hydrateActiveContent();
                 });
             }
         }
@@ -318,7 +319,7 @@ Kirigami.Page {
         readonly property string resolvedContextUrl: {
             if (isImageLink) {
                 let base = contextMenu.targetText ? contextMenu.targetText.baseUrl : contextMenu.fallbackBaseUrl;
-                return readerBridge.resolveUrl(linkUrl, base || root.articleUrl);
+                return App.readerBridge.resolveUrl(linkUrl, base || root.articleUrl);
             }
             if (isVideoLink) {
                 let info = root.parseVideoLink(linkUrl);
@@ -358,11 +359,11 @@ Kirigami.Page {
         sequence: "Space"
         enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && !root.lightboxOpen && root.visible
         onActivated: {
-            if (articleListModel.continuousFlow && continuousFlowLoader.item) {
+            if (App.articleListModel.continuousFlow && continuousFlowLoader.item) {
                 continuousFlowLoader.item.scrollByPage(1);
-            } else if (settings && settings.useReaderMode && readerModeLoader.item) {
+            } else if (App.settings && App.settings.useReaderMode && readerModeLoader.item) {
                 readerModeLoader.item.scrollByPage(1);
-            } else if (settings && !settings.useReaderMode) {
+            } else if (App.settings && !App.settings.useReaderMode) {
                 webArticleView.scrollByPage(1);
             }
         }
@@ -371,11 +372,11 @@ Kirigami.Page {
         sequence: "Shift+Space"
         enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && !root.lightboxOpen && root.visible
         onActivated: {
-            if (articleListModel.continuousFlow && continuousFlowLoader.item) {
+            if (App.articleListModel.continuousFlow && continuousFlowLoader.item) {
                 continuousFlowLoader.item.scrollByPage(-1);
-            } else if (settings && settings.useReaderMode && readerModeLoader.item) {
+            } else if (App.settings && App.settings.useReaderMode && readerModeLoader.item) {
                 readerModeLoader.item.scrollByPage(-1);
-            } else if (settings && !settings.useReaderMode) {
+            } else if (App.settings && !App.settings.useReaderMode) {
                 webArticleView.scrollByPage(-1);
             }
         }
@@ -412,10 +413,10 @@ Kirigami.Page {
             enabled: root.articleId !== null
             onTriggered: {
                 if (root.articleId !== null) {
-                    articleListModel.markAsReadById(root.articleId, root.isUnread);
+                    App.articleListModel.markAsReadById(root.articleId, root.isUnread);
                 }
             }
-            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
             id: starAction
@@ -426,10 +427,10 @@ Kirigami.Page {
             enabled: root.articleId !== null
             onTriggered: {
                 if (root.articleId !== null) {
-                    articleListModel.toggleStarredById(root.articleId);
+                    App.articleListModel.toggleStarredById(root.articleId);
                 }
             }
-            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
             id: fullContentAction
@@ -437,11 +438,11 @@ Kirigami.Page {
             icon.name: "download"
             enabled: root.articleId !== null
             onTriggered: {
-                if (root.articleId !== null && syncEngine) {
-                    syncEngine.fetchFullContent(root.articleId);
+                if (root.articleId !== null && App.syncEngine) {
+                    App.syncEngine.fetchFullContent(root.articleId);
                 }
             }
-            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
             id: openBrowserAction
@@ -453,17 +454,17 @@ Kirigami.Page {
                     Qt.openUrlExternally(root.articleUrl);
                 }
             }
-            displayHint: (settings && settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
         },
         Kirigami.Action {
             text: i18n("Always Fetch Full Content for This Feed")
             icon.name: "download"
             checkable: true
             enabled: root.articleFeedId !== null && root.articleFeedId > 0
-            checked: (articleListModel.autoFullContentRevision >= 0) && root.articleFeedId !== null && root.articleFeedId > 0 && articleListModel.isAutoFullContentFeed(root.articleFeedId)
+            checked: (App.articleListModel.autoFullContentRevision >= 0) && root.articleFeedId !== null && root.articleFeedId > 0 && App.articleListModel.isAutoFullContentFeed(root.articleFeedId)
             onTriggered: {
                 if (root.articleFeedId !== null && root.articleFeedId > 0) {
-                    articleListModel.toggleAutoFullContentFeed(root.articleFeedId);
+                    App.articleListModel.toggleAutoFullContentFeed(root.articleFeedId);
                 }
             }
             displayHint: Kirigami.DisplayHint.AlwaysHide
@@ -473,16 +474,16 @@ Kirigami.Page {
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
         width: parent.width - Kirigami.Units.largeSpacing * 4
-        visible: articleListModel.continuousFlow ? (articleListModel.count === 0) : (root.articleId === null)
+        visible: App.articleListModel.continuousFlow ? (App.articleListModel.count === 0) : (root.articleId === null)
         icon.name: "news-subscribe"
-        text: articleListModel.continuousFlow ? i18n("No articles") : i18n("Select an article to read")
+        text: App.articleListModel.continuousFlow ? i18n("No articles") : i18n("Select an article to read")
     }
 
     Loader {
         id: continuousFlowLoader
         anchors.fill: parent
-        active: articleListModel.continuousFlow
-        visible: articleListModel.continuousFlow && articleListModel.count > 0
+        active: App.articleListModel.continuousFlow
+        visible: App.articleListModel.continuousFlow && App.articleListModel.count > 0
         sourceComponent: Component {
             ContinuousFlowView {
                 activeArticleId: root.articleId
@@ -521,8 +522,8 @@ Kirigami.Page {
     Loader {
         id: readerModeLoader
         anchors.fill: parent
-        active: !articleListModel.continuousFlow && (settings ? settings.useReaderMode : false)
-        visible: !articleListModel.continuousFlow && root.articleId !== null
+        active: !App.articleListModel.continuousFlow && (App.settings ? App.settings.useReaderMode : false)
+        visible: !App.articleListModel.continuousFlow && root.articleId !== null
         sourceComponent: Component {
             NativeReaderView {
                 articleId: root.articleId
@@ -556,8 +557,8 @@ Kirigami.Page {
         id: webArticleView
         anchors.fill: parent
         appSettings: root.appSettings
-        active: !articleListModel.continuousFlow && root.articleId !== null && (root.appSettings ? !root.appSettings.useReaderMode : false)
-        visible: !articleListModel.continuousFlow && root.articleId !== null
+        active: !App.articleListModel.continuousFlow && root.articleId !== null && (root.appSettings ? !root.appSettings.useReaderMode : false)
+        visible: !App.articleListModel.continuousFlow && root.articleId !== null
         articleTitle: root.articleTitle
         articleContent: root.articleContent
         feedTitle: root.feedTitle
@@ -596,7 +597,7 @@ Kirigami.Page {
             verticalAlignment: Text.AlignVCenter
             text: root.hoveredLinkUrl
             elide: Text.ElideMiddle
-            font: settings ? settings.articleViewInfoFont : undefined
+            font: App.settings ? App.settings.articleViewInfoFont : undefined
             color: root.themedTextColor
         }
     }

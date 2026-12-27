@@ -17,7 +17,7 @@
         ./icons
         ./org.kde.kiriflux.desktop
       ];
-      testFiles = fs.difference (fs.unions [ appFiles ./tests ]) (fs.maybeMissing ./tests/secrets.h);
+      testFiles = fs.difference (fs.unions [ appFiles ./tests ./.qmllint.ini ]) (fs.maybeMissing ./tests/secrets.h);
     in
     {
       packages.${system} = {
@@ -128,6 +128,19 @@
           export QT_QPA_PLATFORM=offscreen
           export QML_DISABLE_DISK_CACHE=1
           ctest --output-on-failure --parallel "$NIX_BUILD_CORES"
+          QML_IMPORT_PATHS="${pkgs.lib.makeSearchPath "lib/qt-6/qml" (with pkgs.kdePackages; [
+            kirigami.unwrapped
+            qqc2-desktop-style
+            qqc2-breeze-style
+            sonnet
+            kitemmodels
+            qtdeclarative
+            qtwebengine
+          ])}"
+          IFS=: read -ra _qml_paths <<< "$QML_IMPORT_PATHS"
+          _qmllint_args=(-I src)
+          for _p in "''${_qml_paths[@]}"; do _qmllint_args+=(-I "$_p"); done
+          qmllint "''${_qmllint_args[@]}" ../src/Main.qml ../src/SettingsPage.qml ../src/ui/*.qml
           runHook postCheck
         '';
         installPhase = ''
