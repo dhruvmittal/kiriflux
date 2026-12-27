@@ -128,6 +128,8 @@ public slots:
     Q_INVOKABLE QVariantMap getMetadata(int row) const;
     Q_INVOKABLE QVariantMap getById(qint64 id) const;
     Q_INVOKABLE qint64 idAt(int row) const;
+    Q_INVOKABLE int indexOfId(qint64 id) const;
+    Q_INVOKABLE bool lastResetWasScopeChange() const { return m_lastResetWasScopeChange; }
 
 signals:
     void currentFeedIdChanged();
@@ -146,6 +148,7 @@ signals:
     void activeStarredChanged();
 
 private:
+    void performRefresh(bool forceReset, bool isScopeChange);
     void applyBulkMarkRead(const QList<qint64>& unreadIds);
     QString resolveContent(const Article& article) const;
     void applyActiveArticle(const Article& article, bool loadContent);
@@ -168,4 +171,5 @@ private:
     QList<qint64> m_lastBulkMarkedIds;
     int m_autoFullContentRevision = 0;
     int m_totalAvailableCount = 0;
+    bool m_lastResetWasScopeChange = true;
 };

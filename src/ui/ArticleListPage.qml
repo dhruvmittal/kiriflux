@@ -278,7 +278,37 @@ Kirigami.Page {
 
     Connections {
         target: App.articleListModel
-        function onModelReset() { 
+        function onRowsAboutToBeInserted() {
+            articleListView.beginProgrammaticScroll(false);
+        }
+        function onRowsAboutToBeRemoved() {
+            articleListView.beginProgrammaticScroll(false);
+        }
+        function onRowsInserted() {
+            Qt.callLater(function() {
+                articleListView.lastContentY = articleListView.contentY;
+            });
+        }
+        function onRowsRemoved() {
+            Qt.callLater(function() {
+                articleListView.lastContentY = articleListView.contentY;
+            });
+        }
+        function onModelReset() {
+            if (!App.articleListModel.lastResetWasScopeChange() && App.articleListModel.hasActiveArticle) {
+                let restoredIdx = App.articleListModel.indexOfId(App.articleListModel.activeArticleId);
+                if (restoredIdx >= 0) {
+                    articleListView.beginProgrammaticScroll(false);
+                    articleListView.currentIndex = restoredIdx;
+                    articleListView.positionViewAtIndex(restoredIdx, ListView.Contain);
+                    articleListView.lastContentY = articleListView.contentY;
+                    if (App.articleListModel.continuousFlow && root.articleViewPage) {
+                        root.articleViewPage.scrollToArticleIndex(restoredIdx);
+                    }
+                    return;
+                }
+            }
+
             articleListView.beginProgrammaticScroll(true);
             articleListView.currentIndex = -1;
             articleListView.positionViewAtIndex(0, ListView.Beginning);

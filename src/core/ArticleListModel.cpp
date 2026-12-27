@@ -178,7 +178,7 @@ void ArticleListModel::setCurrentFeedId(qint64 id)
     Settings::self()->setLastFeedId(m_currentFeedId);
     Settings::self()->setLastCategoryId(m_currentCategoryId);
     Settings::self()->save();
-    refresh(true);
+    performRefresh(true, true);
     emit currentFeedIdChanged();
     emit currentCategoryIdChanged();
     emit currentNameChanged();
@@ -193,7 +193,7 @@ void ArticleListModel::setCurrentCategoryId(qint64 id)
     Settings::self()->setLastFeedId(m_currentFeedId);
     Settings::self()->setLastCategoryId(m_currentCategoryId);
     Settings::self()->save();
-    refresh(true);
+    performRefresh(true, true);
     emit currentCategoryIdChanged();
     emit currentFeedIdChanged();
     emit currentNameChanged();
@@ -305,7 +305,7 @@ void ArticleListModel::setFilterMode(const QString &mode)
     m_filterMode = normalized;
     Settings::self()->setFilterMode(m_filterMode);
     Settings::self()->save();
-    refresh(true);
+    performRefresh(true, true);
     emit filterChanged();
 }
 
@@ -316,7 +316,7 @@ void ArticleListModel::setSortOrder(const QString &order)
     m_sortOrder = normalized;
     Settings::self()->setSortOrder(m_sortOrder);
     Settings::self()->save();
-    refresh(true);
+    performRefresh(true, true);
     emit sortOrderChanged();
 }
 
@@ -324,7 +324,7 @@ void ArticleListModel::setSearchQuery(const QString &query)
 {
     if (m_searchQuery == query) return;
     m_searchQuery = query;
-    refresh(true);
+    performRefresh(true, true);
     emit searchQueryChanged();
 }
 
@@ -589,6 +589,11 @@ void ArticleListModel::onFeedIconUpdated(qint64 feedId)
 
 void ArticleListModel::refresh(bool forceReset)
 {
+    performRefresh(forceReset, false);
+}
+
+void ArticleListModel::performRefresh(bool forceReset, bool isScopeChange)
+{
     bool selectionPruned = false;
     if (m_currentFeedId != -1 && m_db->getFeedTitle(m_currentFeedId).isEmpty()) {
         m_currentFeedId = -1;
@@ -605,6 +610,7 @@ void ArticleListModel::refresh(bool forceReset)
         Settings::self()->setLastCategoryId(m_currentCategoryId);
         Settings::self()->save();
         forceReset = true;
+        isScopeChange = true;
         emit currentNameChanged();
         emit continuousFlowChanged();
     }
@@ -629,6 +635,7 @@ void ArticleListModel::refresh(bool forceReset)
         m_currentFeedId, m_currentCategoryId, status, starred, limit, 0, m_searchQuery, /*includeContent=*/false, sortAsc);
 
     if (forceReset || m_articles.isEmpty()) {
+        m_lastResetWasScopeChange = isScopeChange;
         beginResetModel();
         m_seenIds[0].clear();
         m_seenIds[1].clear();
@@ -673,6 +680,7 @@ void ArticleListModel::refresh(bool forceReset)
                 while (newIdx < newArticles.size() && comesBefore(newArticles[newIdx], m_articles[oldIdx])) {
                     if (oldIds.contains(newArticles[newIdx].id)) {
                         // Article timestamp/order shifted; reset cleanly instead of creating duplicate IDs
+                        m_lastResetWasScopeChange = isScopeChange;
                         beginResetModel();
                         m_seenIds[0].clear();
                         m_seenIds[1].clear();
@@ -719,6 +727,7 @@ void ArticleListModel::refresh(bool forceReset)
     if (newIdx < newArticles.size()) {
         for (int k = newIdx; k < newArticles.size(); ++k) {
             if (oldIds.contains(newArticles[k].id)) {
+                m_lastResetWasScopeChange = isScopeChange;
                 beginResetModel();
                 m_seenIds[0].clear();
                 m_seenIds[1].clear();
@@ -976,4 +985,14 @@ qint64 ArticleListModel::idAt(int row) const
 {
     if (row < 0 || row >= m_articles.count()) return -1;
     return m_articles.at(row).id;
+}
+
+int ArticleListModel::indexOfId(qint64 id) const
+{
+    for (int i = 0; i < m_articles.count(); ++i) {
+        if (m_articles.at(i).id == id) {
+            return i;
+        }
+    }
+    return -1;
 }

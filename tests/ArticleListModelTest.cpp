@@ -44,6 +44,7 @@ private slots:
     void testSessionScopePersistenceAndFallback();
     void testSortOrderAndIncrementalRefresh();
     void testMarkAboveAndBelowAsRead();
+    void testRefreshPreservesActiveArticleAndScopeResetFlag();
 
 private:
     void seedData();
@@ -1324,6 +1325,68 @@ void ArticleListModelTest::testMarkAboveAndBelowAsRead()
     QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
     QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Read);
     QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Read);
+}
+
+void ArticleListModelTest::testRefreshPreservesActiveArticleAndScopeResetFlag()
+{
+    DatabaseManager::instance().clearAllData();
+    DatabaseManager::instance().saveCategories({Category{1, QStringLiteral("Cat1"), 0}});
+    DatabaseManager::instance().saveFeeds({Feed{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0}});
+
+    const QDateTime base = QDateTime::fromString(QStringLiteral("2026-12-01T12:00:00Z"), Qt::ISODate);
+    auto makeArt = [&](qint64 id, int minuteOffset) {
+        Article a;
+        a.id = id;
+        a.feedId = 10;
+        a.title = QStringLiteral("A%1").arg(id);
+        a.status = ArticleStatus::Unread;
+        a.publishedAt = base.addSecs(minuteOffset * 60);
+        return a;
+    };
+
+    DatabaseManager::instance().saveArticles({makeArt(1, 1), makeArt(2, 2), makeArt(3, 3)});
+    ArticleListModel model; // desc: [3, 2, 1]
+    QCOMPARE(model.indexOfId(3), 0);
+    QCOMPARE(model.indexOfId(2), 1);
+    QCOMPARE(model.indexOfId(1), 2);
+    QCOMPARE(model.indexOfId(999), -1);
+
+    model.selectArticle(1, false); // active id = 2
+    QCOMPARE(model.activeArticleId(), qint64(2));
+
+    // Scope/filter/sort/search changes set lastResetWasScopeChange() == true
+    model.setFilterMode(QStringLiteral("unread"));
+    QVERIFY(model.lastResetWasScopeChange());
+    model.setSortOrder(QStringLiteral("asc"));
+    QVERIFY(model.lastResetWasScopeChange());
+    model.setSortOrder(QStringLiteral("desc"));
+    QVERIFY(model.lastResetWasScopeChange());
+    model.setSearchQuery(QStringLiteral("A2"));
+    QVERIFY(model.lastResetWasScopeChange());
+    model.setSearchQuery(QString());
+    QVERIFY(model.lastResetWasScopeChange());
+    model.setCurrentFeedId(10);
+    QVERIFY(model.lastResetWasScopeChange());
+    model.setCurrentCategoryId(1);
+    QVERIFY(model.lastResetWasScopeChange());
+
+    // Manual sync refresh(true) preserves activeArticleId and reports non-scope reset
+    model.refresh(true);
+    QVERIFY(!model.lastResetWasScopeChange());
+    QCOMPARE(model.activeArticleId(), qint64(2));
+    QCOMPARE(model.indexOfId(model.activeArticleId()), 1);
+
+    // Background prepend refresh(false) inserts incrementally without modelReset or false read mark
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy insertSpy(&model, &QAbstractItemModel::rowsInserted);
+    DatabaseManager::instance().saveArticles({makeArt(4, 4)});
+    model.refresh(false); // desc: [4, 3, 2, 1]
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(insertSpy.count(), 1);
+    QCOMPARE(model.activeArticleId(), qint64(2));
+    QCOMPARE(model.indexOfId(model.activeArticleId()), 2);
+    model.markSeenReadUpTo(ArticleListModel::ListViewport, 3);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

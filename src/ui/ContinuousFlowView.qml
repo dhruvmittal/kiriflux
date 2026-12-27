@@ -372,6 +372,30 @@ Item {
         }
     }
 
+    Connections {
+        target: App.articleListModel
+        function onRowsAboutToBeInserted() {
+            flowScrollTimer.stop();
+            flowRoot.programmaticScroll = true;
+            programmaticScrollSettleTimer.restart();
+        }
+        function onRowsAboutToBeRemoved() {
+            flowScrollTimer.stop();
+            flowRoot.programmaticScroll = true;
+            programmaticScrollSettleTimer.restart();
+        }
+        function onRowsInserted() {
+            Qt.callLater(function() {
+                flowRoot.lastFlowContentY = flowListView.contentY;
+            });
+        }
+        function onRowsRemoved() {
+            Qt.callLater(function() {
+                flowRoot.lastFlowContentY = flowListView.contentY;
+            });
+        }
+    }
+
     Component.onCompleted: {
         Qt.callLater(flowRoot.tryApplyPendingScroll);
         Qt.callLater(flowRoot.sampleVisibleRange);
