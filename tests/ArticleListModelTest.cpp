@@ -45,6 +45,7 @@ private slots:
     void testSortOrderAndIncrementalRefresh();
     void testMarkAboveAndBelowAsRead();
     void testRefreshPreservesActiveArticleAndScopeResetFlag();
+    void testSearchSnippetsAndTotalCount();
 
 private:
     void seedData();
@@ -1387,6 +1388,66 @@ void ArticleListModelTest::testRefreshPreservesActiveArticleAndScopeResetFlag()
     QCOMPARE(model.indexOfId(model.activeArticleId()), 2);
     model.markSeenReadUpTo(ArticleListModel::ListViewport, 3);
     QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
+}
+
+void ArticleListModelTest::testSearchSnippetsAndTotalCount()
+{
+    DatabaseManager::instance().clearAllData();
+    DatabaseManager::instance().saveFeeds({Feed{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0}});
+
+    const QDateTime base = QDateTime::fromString(QStringLiteral("2026-12-01T12:00:00Z"), Qt::ISODate);
+    QList<Article> seed;
+    // Title-only match (id=1): body doesn't mention "quantum"
+    {
+        Article a;
+        a.id = 1; a.feedId = 10; a.title = QStringLiteral("Quantum Overview");
+        a.content = QStringLiteral("<p>Plain unrelated paragraph.</p>");
+        a.publishedAt = base.addSecs(120);
+        seed.append(a);
+    }
+    // Body match with HTML special chars (id=2)
+    {
+        Article a;
+        a.id = 2; a.feedId = 10; a.title = QStringLiteral("Deep Dive");
+        a.content = QStringLiteral("<p>Checking &lt;tag&gt; and quantum indexing speed.</p>");
+        a.publishedAt = base.addSecs(60);
+        seed.append(a);
+    }
+    // Add 10 more body matches to test totalCount under lazy loading (batch size 10)
+    for (int i = 3; i <= 12; ++i) {
+        Article a;
+        a.id = i; a.feedId = 10; a.title = QStringLiteral("Note %1").arg(i);
+        a.content = QStringLiteral("<p>More quantum details in note %1.</p>").arg(i);
+        a.publishedAt = base.addSecs(-i * 60);
+        seed.append(a);
+    }
+    DatabaseManager::instance().saveArticles(seed);
+
+    Settings::self()->setLazyLoadingEnabled(true);
+    Settings::self()->setLazyLoadingBatchSize(10);
+    Settings::self()->save();
+
+    ArticleListModel model;
+    // Empty query: no snippets
+    QVERIFY(model.data(model.index(0, 0), ArticleListModel::SearchSnippetRole).toString().isEmpty());
+    QCOMPARE(model.rowCount(), 10);
+    QCOMPARE(model.totalCount(), 12);
+
+    // Search "quantum": all 12 match; totalCount == 12 while rowCount == 10
+    model.setSearchQuery(QStringLiteral("quantum"));
+    QCOMPARE(model.rowCount(), 10);
+    QCOMPARE(model.totalCount(), 12);
+
+    // Row 0 is id=1 (title-only match) -> empty snippet
+    QCOMPARE(model.idAt(0), qint64(1));
+    QVERIFY(model.data(model.index(0, 0), ArticleListModel::SearchSnippetRole).toString().isEmpty());
+
+    // Row 1 is id=2 (body match) -> HTML-escaped snippet with <b>...</b>
+    QCOMPARE(model.idAt(1), qint64(2));
+    const QString snippet = model.data(model.index(1, 0), ArticleListModel::SearchSnippetRole).toString();
+    QVERIFY(snippet.contains(QStringLiteral("<b>quantum</b>"), Qt::CaseInsensitive));
+    QVERIFY(!snippet.contains(QStringLiteral("<tag>")));
+    QVERIFY(snippet.contains(QStringLiteral("&lt;tag&gt;")));
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

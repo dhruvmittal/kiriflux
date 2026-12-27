@@ -48,6 +48,7 @@ struct Article {
     QString siteUrl;
     qint64 feedIconId = 0;
     bool feedHasIcon = false;
+    QString searchSnippet;
 
     bool operator==(const Article& other) const = default;
 };

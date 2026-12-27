@@ -298,6 +298,13 @@ static Article articleFromQuery(const QSqlQuery& query)
     a.siteUrl = query.value(10).toString();
     a.feedIconId = query.value(11).toLongLong();
     a.feedHasIcon = query.value(12).toBool();
+    const QString rawSnippet = query.value(13).toString();
+    if (rawSnippet.contains(QChar(1))) {
+        QString escaped = rawSnippet.toHtmlEscaped();
+        escaped.replace(QChar(1), QStringLiteral("<b>"));
+        escaped.replace(QChar(2), QStringLiteral("</b>"));
+        a.searchSnippet = std::move(escaped);
+    }
     
     return a;
 }
@@ -344,17 +351,21 @@ QList<Article> DatabaseManager::getArticles(qint64 feedId, qint64 categoryId, Ar
     QList<Article> articles;
     QSqlQuery query(getDb());
 
+    const bool hasSearch = !buildFtsQuery(searchQuery).isEmpty();
+    const QString snippetSelect = hasSearch
+        ? QStringLiteral(", snippet(articles_fts, 2, char(1), char(2), '…', 18) AS search_snippet ")
+        : QStringLiteral(", '' AS search_snippet ");
     QString sql = includeContent
         ? QStringLiteral(
               "SELECT a.id, a.feed_id, a.title, a.author, a.content, a.url, a.published_at, a.status, a.starred, "
               "f.title as feed_title, f.site_url, "
               "COALESCE(f.icon_id, 0) as feed_icon_id, "
-              "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon ")
+              "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon") + snippetSelect
         : QStringLiteral(
               "SELECT a.id, a.feed_id, a.title, a.author, '' AS content, a.url, a.published_at, a.status, a.starred, "
               "f.title as feed_title, f.site_url, "
               "COALESCE(f.icon_id, 0) as feed_icon_id, "
-              "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon ");
+              "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon") + snippetSelect;
     QList<QVariant> binds;
     appendArticleFromAndFilter(sql, binds, feedId, categoryId, filterStatus, filterStarred, searchQuery);
     sql += sortAscending
@@ -587,7 +598,8 @@ std::optional<Article> DatabaseManager::getArticleById(qint64 id) const
         "SELECT a.id, a.feed_id, a.title, a.author, a.content, a.url, a.published_at, a.status, a.starred, "
         "f.title as feed_title, f.site_url, "
         "COALESCE(f.icon_id, 0) as feed_icon_id, "
-        "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon "
+        "(f.icon_data IS NOT NULL AND f.icon_data != '') as feed_has_icon, "
+        "'' AS search_snippet "
         "FROM articles a "
         "LEFT JOIN feeds f ON a.feed_id = f.id "
         "WHERE a.id = ?"));

@@ -342,18 +342,48 @@ Kirigami.Page {
             implicitHeight: searchField.implicitHeight + Kirigami.Units.smallSpacing * 2
             color: Kirigami.Theme.alternateBackgroundColor
 
-            Kirigami.SearchField {
-                id: searchField
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
+            RowLayout {
+                anchors.fill: parent
                 anchors.leftMargin: Kirigami.Units.smallSpacing
                 anchors.rightMargin: Kirigami.Units.smallSpacing
-                delaySearch: true
-                autoAccept: true
-                placeholderText: i18n("Search title, author, content…")
-                onAccepted: App.articleListModel.searchQuery = text
-                Keys.onEscapePressed: root.closeSearch()
+                spacing: Kirigami.Units.smallSpacing
+
+                Kirigami.SearchField {
+                    id: searchField
+                    Layout.fillWidth: true
+                    delaySearch: true
+                    autoAccept: true
+                    placeholderText: i18n("Search title, author, content…")
+                    onAccepted: App.articleListModel.searchQuery = text
+                    Keys.onEscapePressed: root.closeSearch()
+                }
+
+                Rectangle {
+                    visible: App.articleListModel.searchQuery.trim() !== ""
+                    radius: height / 2
+                    implicitWidth: matchCountLabel.implicitWidth + Kirigami.Units.mediumSpacing * 2
+                    implicitHeight: matchCountLabel.implicitHeight + 4
+                    color: App.articleListModel.totalCount === 0
+                        ? Qt.rgba(Kirigami.Theme.negativeTextColor.r, Kirigami.Theme.negativeTextColor.g, Kirigami.Theme.negativeTextColor.b, 0.16)
+                        : Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.18)
+                    border.width: 1
+                    border.color: App.articleListModel.totalCount === 0
+                        ? Qt.rgba(Kirigami.Theme.negativeTextColor.r, Kirigami.Theme.negativeTextColor.g, Kirigami.Theme.negativeTextColor.b, 0.4)
+                        : Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.35)
+
+                    QQC2.Label {
+                        id: matchCountLabel
+                        anchors.centerIn: parent
+                        text: App.articleListModel.totalCount === 1
+                            ? i18n("1 match")
+                            : i18n("%1 matches", App.articleListModel.totalCount)
+                        font.pointSize: Math.max(8, Kirigami.Theme.smallFont.pointSize)
+                        font.weight: Font.DemiBold
+                        color: App.articleListModel.totalCount === 0
+                            ? Kirigami.Theme.negativeTextColor
+                            : Kirigami.Theme.highlightColor
+                    }
+                }
             }
 
             Kirigami.Separator {
@@ -612,6 +642,18 @@ Kirigami.Page {
                                 font: App.settings.articleListInfoFont
                                 opacity: delegate.highlighted ? 0.85 : 0.65
                                 elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                color: delegate.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                            }
+
+                            QQC2.Label {
+                                visible: App.articleListModel.searchQuery.trim() !== "" && Boolean(model.searchSnippet)
+                                text: model.searchSnippet || ""
+                                textFormat: Text.StyledText
+                                font: App.settings.articleListInfoFont
+                                opacity: delegate.highlighted ? 0.9 : 0.78
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
                                 Layout.fillWidth: true
                                 color: delegate.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
                             }

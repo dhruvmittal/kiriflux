@@ -17,6 +17,7 @@ class ArticleListModel : public QAbstractListModel
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentNameChanged)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    Q_PROPERTY(int totalCount READ totalCount NOTIFY countChanged)
     Q_PROPERTY(bool continuousFlow READ continuousFlow NOTIFY continuousFlowChanged)
     Q_PROPERTY(int autoFullContentRevision READ autoFullContentRevision NOTIFY autoFullContentFeedsChanged)
     Q_PROPERTY(bool hasActiveArticle READ hasActiveArticle NOTIFY activeArticleChanged)
@@ -46,7 +47,8 @@ public:
         FeedSiteUrlRole,
         FeedIconIdRole,
         FeedHasIconRole,
-        FormattedDateRole
+        FormattedDateRole,
+        SearchSnippetRole
     };
     Q_ENUM(Roles)
 
@@ -83,6 +85,7 @@ public:
     void setSearchQuery(const QString &query);
 
     QString currentName() const;
+    int totalCount() const { return (m_totalAvailableCount >= 0) ? m_totalAvailableCount : m_articles.count(); }
     bool continuousFlow() const;
     int autoFullContentRevision() const { return m_autoFullContentRevision; }
 

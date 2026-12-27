@@ -922,6 +922,7 @@ QVariant ArticleListModel::data(const QModelIndex &index, int role) const
         return article.publishedAt.isValid()
             ? QLocale::system().toString(article.publishedAt.toLocalTime(), QStringLiteral("MMM d, hh:mm"))
             : QString();
+    case SearchSnippetRole: return article.searchSnippet;
     case Qt::DisplayRole: return article.title;
     }
     return {};
@@ -943,7 +944,8 @@ QHash<int, QByteArray> ArticleListModel::roleNames() const
         {FeedSiteUrlRole, "feedSiteUrl"},
         {FeedIconIdRole, "feedIconId"},
         {FeedHasIconRole, "feedHasIcon"},
-        {FormattedDateRole, "formattedDate"}
+        {FormattedDateRole, "formattedDate"},
+        {SearchSnippetRole, "searchSnippet"}
     };
     return roles;
 }
