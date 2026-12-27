@@ -100,7 +100,12 @@ Item {
         }
 
         TapHandler {
-            onTapped: cardRoot.cardClicked()
+            acceptedButtons: Qt.LeftButton
+            onTapped: (eventPoint) => {
+                if (!cardRoot.isActive || eventPoint.position.y <= headerBand.height + 1) {
+                    cardRoot.cardClicked();
+                }
+            }
         }
 
         ColumnLayout {
@@ -285,6 +290,7 @@ Item {
                     font: cardRoot.titleFont
                     themedTextColor: cardRoot.themedTextColor
                     onLinkHoverChanged: (url) => cardRoot.linkHoverChanged(url)
+                    onPlainTextTapped: cardRoot.cardClicked()
                     onContextMenuRequested: (selectedText, linkUrl, x, y) => {
                         const pos = titleText.mapToItem(cardRoot, x, y);
                         cardRoot.contextMenuRequested(titleText, selectedText, linkUrl, pos.x, pos.y);
@@ -305,6 +311,11 @@ Item {
                     onImageClicked: (src) => cardRoot.imageClicked(src)
                     onVideoClicked: (videoInfo) => cardRoot.videoClicked(videoInfo)
                     onCopyRequested: (text) => cardRoot.copyRequested(text)
+                    onBodyTapped: {
+                        if (!cardRoot.isActive) {
+                            cardRoot.cardClicked();
+                        }
+                    }
                     onContextMenuRequested: (targetText, selectedText, linkUrl, x, y) => {
                         const pos = bodyBlocks.mapToItem(cardRoot, x, y);
                         cardRoot.contextMenuRequested(targetText, selectedText, linkUrl, pos.x, pos.y);

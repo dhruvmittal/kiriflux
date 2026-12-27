@@ -49,6 +49,12 @@ public:
     };
     Q_ENUM(Roles)
 
+    enum ViewportChannel {
+        ListViewport = 0,
+        FlowViewport = 1
+    };
+    Q_ENUM(ViewportChannel)
+
     explicit ArticleListModel(SyncEngine *syncEngine = nullptr,
                               DatabaseManager *db = &DatabaseManager::instance(),
                               QObject *parent = nullptr);
@@ -96,6 +102,9 @@ public slots:
     void markAsReadById(qint64 id, bool read);
     void markArticlesAsReadByIds(const QList<qint64>& ids, bool read = true);
     void markReadUpTo(int endIndex);
+    Q_INVOKABLE void markViewportSeen(int channel, int firstRow, int lastRow);
+    Q_INVOKABLE void markSeenReadUpTo(int channel, int endIndex);
+    Q_INVOKABLE void clearViewportSeen(int channel);
     void markAllAsRead();
     Q_INVOKABLE void markOlderThanDays(int days);
     Q_INVOKABLE void markScopeOlderThanDays(qint64 feedId, qint64 categoryId, int days);
@@ -138,6 +147,7 @@ private:
     SyncEngine *m_syncEngine{nullptr};
     DatabaseManager *m_db{nullptr};
     QList<Article> m_articles;
+    QSet<qint64> m_seenIds[2];
     mutable QCache<qint64, QString> m_contentCache{64};
     bool m_hasActiveArticle = false;
     bool m_activeContentLoaded = false;

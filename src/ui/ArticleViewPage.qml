@@ -503,6 +503,7 @@ Kirigami.Page {
                 onCardSelected: (idx) => {
                     root.setActiveArticle(idx);
                     root.activeIndexChanged(idx);
+                    root.scrollToArticleIndex(idx);
                 }
                 onLinkActivated: (link, baseUrl, gallery) => root.handleReaderLink(link, baseUrl, gallery)
                 onLinkHoverChanged: (url, baseUrl) => { root.hoveredLinkUrl = root.resolveDisplayHoverUrl(url, baseUrl); }

@@ -240,6 +240,49 @@ void ArticleListModel::markReadUpTo(int endIndex)
     }
 }
 
+void ArticleListModel::markViewportSeen(int channel, int firstRow, int lastRow)
+{
+    if (channel < 0 || channel >= 2 || m_articles.isEmpty()) {
+        return;
+    }
+    const int start = qMax(0, firstRow);
+    const int end = qMin(lastRow, static_cast<int>(m_articles.size()) - 1);
+    for (int i = start; i <= end; ++i) {
+        m_seenIds[channel].insert(m_articles.at(i).id);
+    }
+}
+
+void ArticleListModel::markSeenReadUpTo(int channel, int endIndex)
+{
+    if (channel < 0 || channel >= 2 || !m_searchQuery.trimmed().isEmpty()) {
+        return;
+    }
+    const int limit = qMin(endIndex, static_cast<int>(m_articles.size()));
+    if (limit <= 0) {
+        return;
+    }
+
+    QList<qint64> unreadSeenIds;
+    for (int i = 0; i < limit; ++i) {
+        const Article &a = m_articles.at(i);
+        if (a.status == ArticleStatus::Unread && m_seenIds[channel].contains(a.id)) {
+            unreadSeenIds.append(a.id);
+            m_seenIds[channel].remove(a.id);
+        }
+    }
+    if (!unreadSeenIds.isEmpty()) {
+        markArticlesAsReadByIds(unreadSeenIds, true);
+    }
+}
+
+void ArticleListModel::clearViewportSeen(int channel)
+{
+    if (channel < 0 || channel >= 2) {
+        return;
+    }
+    m_seenIds[channel].clear();
+}
+
 void ArticleListModel::setFilterMode(const QString &mode)
 {
     const QString normalized = (mode == QLatin1String("unread") || mode == QLatin1String("starred"))
@@ -527,6 +570,8 @@ void ArticleListModel::refresh(bool forceReset)
 
     if (forceReset || m_articles.isEmpty()) {
         beginResetModel();
+        m_seenIds[0].clear();
+        m_seenIds[1].clear();
         m_contentCache.clear();
         m_articles = newArticles;
         endResetModel();
@@ -570,6 +615,8 @@ void ArticleListModel::refresh(bool forceReset)
                     if (oldIds.contains(newArticles[newIdx].id)) {
                         // Article timestamp/order shifted; reset cleanly instead of creating duplicate IDs
                         beginResetModel();
+                        m_seenIds[0].clear();
+                        m_seenIds[1].clear();
                         m_contentCache.clear();
                         m_articles = newArticles;
                         endResetModel();
@@ -616,6 +663,8 @@ void ArticleListModel::refresh(bool forceReset)
         for (int k = newIdx; k < newArticles.size(); ++k) {
             if (oldIds.contains(newArticles[k].id)) {
                 beginResetModel();
+                m_seenIds[0].clear();
+                m_seenIds[1].clear();
                 m_contentCache.clear();
                 m_articles = newArticles;
                 endResetModel();

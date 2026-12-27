@@ -22,6 +22,7 @@ Column {
     signal videoClicked(var videoInfo)
     signal copyRequested(string text)
     signal contextMenuRequested(Item targetText, string selectedText, string linkUrl, real x, real y)
+    signal bodyTapped()
 
     spacing: Kirigami.Units.mediumSpacing
 
@@ -65,6 +66,7 @@ Column {
             themedTextColor: root.themedTextColor
             onLinkActivated: (link) => root.linkActivated(link)
             onLinkHoverChanged: (url) => root.linkHoverChanged(url)
+            onPlainTextTapped: root.bodyTapped()
             onContextMenuRequested: (selectedText, linkUrl, x, y) => {
                 const pos = rt.mapToItem(root, x, y);
                 root.contextMenuRequested(rt, selectedText, linkUrl, pos.x, pos.y);
@@ -113,6 +115,7 @@ Column {
                 }
 
                 TapHandler {
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
                     onTapped: {
                         if (imgBlock.imgSrc !== "") {
                             root.imageClicked(imgBlock.imgSrc);
@@ -236,6 +239,15 @@ Column {
                         text: (codeCard.blockData && codeCard.blockData.html)
                             ? ("<pre style=\"margin:0; font-family:monospace;\">" + codeCard.blockData.html + "</pre>")
                             : ""
+
+                        TapHandler {
+                            acceptedButtons: Qt.LeftButton
+                            onTapped: {
+                                if (tapCount === 1 && codeText.selectedText === "") {
+                                    root.bodyTapped();
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -303,6 +315,7 @@ Column {
                 }
 
                 TapHandler {
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
                     onTapped: {
                         if (videoBlock.blockData) {
                             root.videoClicked(videoBlock.blockData);
@@ -361,6 +374,7 @@ Column {
                 text: (tableFlick.blockData && tableFlick.blockData.html) ? tableFlick.blockData.html : ""
                 onLinkActivated: (link) => root.linkActivated(link)
                 onLinkHoverChanged: (url) => root.linkHoverChanged(url)
+                onPlainTextTapped: root.bodyTapped()
                 onContextMenuRequested: (selectedText, linkUrl, x, y) => {
                     const pos = tableText.mapToItem(root, x, y);
                     root.contextMenuRequested(tableText, selectedText, linkUrl, pos.x, pos.y);

@@ -267,10 +267,27 @@ Kirigami.Page {
                 property bool programmaticScroll: false
                 property real lastContentY: 0
 
+                function sampleVisibleRange() {
+                    if (programmaticScroll || count === 0 || height <= 0) return;
+                    let topY = Math.max(originY + 1, contentY + 1);
+                    let bottomY = Math.min(originY + contentHeight - 1, contentY + height - 1);
+                    if (bottomY < topY) return;
+                    let first = indexAt(width / 2, topY);
+                    if (first < 0) first = indexAt(width / 2, topY + 24);
+                    if (first < 0 && topY <= originY + 8) first = 0;
+                    let last = indexAt(width / 2, bottomY);
+                    if (last < 0) last = indexAt(width / 2, bottomY - 24);
+                    if (last < 0 && bottomY >= originY + contentHeight - 16) last = count - 1;
+                    if (first >= 0 && last >= first) {
+                        App.articleListModel.markViewportSeen(ArticleListModel.ListViewport, first, last);
+                    }
+                }
+
                 function markUserScrolled() {
                     listProgrammaticSettleTimer.stop();
                     programmaticScroll = false;
                     userScrolled = true;
+                    sampleVisibleRange();
                 }
 
                 function beginProgrammaticScroll(resetUserScroll) {
@@ -287,8 +304,15 @@ Kirigami.Page {
                     id: listProgrammaticSettleTimer
                     interval: 180
                     repeat: false
-                    onTriggered: articleListView.programmaticScroll = false
+                    onTriggered: {
+                        articleListView.programmaticScroll = false;
+                        articleListView.sampleVisibleRange();
+                    }
                 }
+
+                Component.onCompleted: Qt.callLater(articleListView.sampleVisibleRange)
+                onCountChanged: if (!programmaticScroll) Qt.callLater(articleListView.sampleVisibleRange)
+                onHeightChanged: if (!programmaticScroll) Qt.callLater(articleListView.sampleVisibleRange)
 
                 Connections {
                     target: listScroll.QQC2.ScrollBar.vertical
@@ -332,6 +356,7 @@ Kirigami.Page {
                     let delta = contentY - lastContentY;
                     lastContentY = contentY;
                     if (programmaticScroll) return;
+                    sampleVisibleRange();
                     if (dragging || flicking || (listScroll.QQC2.ScrollBar.vertical && listScroll.QQC2.ScrollBar.vertical.pressed)) {
                         userScrolled = true;
                     }
@@ -366,7 +391,7 @@ Kirigami.Page {
                         }
                         
                         if (topIndex > 0) {
-                            App.articleListModel.markReadUpTo(topIndex);
+                            App.articleListModel.markSeenReadUpTo(ArticleListModel.ListViewport, topIndex);
                         }
                     }
                 }

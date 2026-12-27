@@ -40,6 +40,7 @@ private slots:
     void testAutoFullContentFeeds();
     void testLazyContentCacheAndMetadata();
     void testActiveArticleStateAndGranularSignals();
+    void testSeenBeforePassedAndChannelIsolation();
 
 private:
     void seedData();
@@ -1064,6 +1065,79 @@ void ArticleListModelTest::testActiveArticleStateAndGranularSignals()
     QVERIFY(model.activeContent().isEmpty());
     QVERIFY(!model.activeIsUnread());
     QVERIFY(!model.activeIsStarred());
+}
+
+void ArticleListModelTest::testSeenBeforePassedAndChannelIsolation()
+{
+    DatabaseManager::instance().clearAllData();
+    Feed f{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0};
+    DatabaseManager::instance().saveFeeds({f});
+
+    const QDateTime base = QDateTime::fromString(QStringLiteral("2026-12-01T12:00:00Z"), Qt::ISODate);
+    auto makeArt = [&](qint64 id, int minuteOffset, ArticleStatus status = ArticleStatus::Unread) {
+        Article a;
+        a.id = id;
+        a.feedId = 10;
+        a.title = QStringLiteral("A%1").arg(id);
+        a.status = status;
+        a.publishedAt = base.addSecs(minuteOffset * 60);
+        return a;
+    };
+
+    DatabaseManager::instance().saveArticles({makeArt(1, 1), makeArt(2, 2), makeArt(3, 3), makeArt(4, 4)});
+    ArticleListModel model;
+    QCOMPARE(model.rowCount(), 4); // ordered newest first: [4, 3, 2, 1]
+
+    // 1. Mid-list jump: only row 2 (id=2) seen -> scrolling past it leaves rows 0..1 (ids 4,3) unread
+    model.markViewportSeen(ArticleListModel::FlowViewport, 2, 2);
+    model.markSeenReadUpTo(ArticleListModel::FlowViewport, 3);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Read);
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Unread);
+
+    // 2. Background prepend of newer unseen article (id=5) at index 0
+    DatabaseManager::instance().saveArticles({makeArt(5, 5)});
+    model.refresh(false); // incremental insert: [5, 4, 3, 2, 1]
+    QCOMPARE(model.rowCount(), 5);
+    model.markViewportSeen(ArticleListModel::FlowViewport, 2, 2); // id=3
+    model.markSeenReadUpTo(ArticleListModel::FlowViewport, 4);
+    QCOMPARE(DatabaseManager::instance().getArticleById(5)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(3)->status, ArticleStatus::Read);
+
+    // 3. Channel isolation: seeing id=4 in ListViewport does NOT let FlowViewport mark it read
+    model.markViewportSeen(ArticleListModel::ListViewport, 1, 1); // id=4
+    model.markSeenReadUpTo(ArticleListModel::FlowViewport, 4);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
+
+    // 4. searchQuery guard: markSeenReadUpTo is a no-op while searching
+    model.setSearchQuery(QStringLiteral("A4"));
+    model.markViewportSeen(ArticleListModel::ListViewport, 0, 0);
+    model.markSeenReadUpTo(ArticleListModel::ListViewport, 1);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
+    model.setSearchQuery(QString());
+
+    // 5. Hard reset clears both viewport channels
+    model.markViewportSeen(ArticleListModel::ListViewport, 0, 1);
+    model.markViewportSeen(ArticleListModel::FlowViewport, 0, 1);
+    model.refresh(true);
+    model.markSeenReadUpTo(ArticleListModel::ListViewport, 5);
+    model.markSeenReadUpTo(ArticleListModel::FlowViewport, 5);
+    QCOMPARE(DatabaseManager::instance().getArticleById(5)->status, ArticleStatus::Unread);
+    QCOMPARE(DatabaseManager::instance().getArticleById(4)->status, ArticleStatus::Unread);
+
+    // 6. Already-read idempotency: marking an already-read seen row emits no dataChanged
+    QSignalSpy dataSpy(&model, &QAbstractItemModel::dataChanged);
+    model.markViewportSeen(ArticleListModel::ListViewport, 2, 3); // ids 3, 2 (both Read)
+    model.markSeenReadUpTo(ArticleListModel::ListViewport, 4);
+    QCOMPARE(dataSpy.count(), 0);
+
+    // clearViewportSeen works cleanly
+    model.markViewportSeen(ArticleListModel::FlowViewport, 0, 0); // id=5
+    model.clearViewportSeen(ArticleListModel::FlowViewport);
+    model.markSeenReadUpTo(ArticleListModel::FlowViewport, 5);
+    QCOMPARE(DatabaseManager::instance().getArticleById(5)->status, ArticleStatus::Unread);
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

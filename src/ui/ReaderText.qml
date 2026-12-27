@@ -11,6 +11,7 @@ TextEdit {
 
     signal linkHoverChanged(string url)
     signal contextMenuRequested(string selectedText, string linkUrl, real x, real y)
+    signal plainTextTapped()
 
     readOnly: true
     selectByMouse: true
@@ -48,6 +49,17 @@ TextEdit {
             if (!hovered && readerText.hoveredLinkUrl !== "") {
                 readerText.hoveredLinkUrl = "";
                 readerText.linkHoverChanged("");
+            }
+        }
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.LeftButton
+        onTapped: (eventPoint) => {
+            if (tapCount === 1
+                && readerText.linkAt(eventPoint.position.x, eventPoint.position.y) === ""
+                && readerText.selectedText === "") {
+                readerText.plainTextTapped();
             }
         }
     }
