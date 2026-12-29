@@ -50,15 +50,18 @@ public:
     QPointer<QNetworkReply> fetchEntriesPage(const QString& url, const QString& apiKey, const QString& endpointPath, const QUrlQuery& query, QObject* ctx, EntriesPageCallback cb);
     QPointer<QNetworkReply> updateArticlesStatus(const QString& url, const QString& apiKey, const QList<qint64>& entryIds, const QString& status, QObject* ctx, VoidCallback cb);
     QPointer<QNetworkReply> toggleArticleBookmark(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, VoidCallback cb);
+    QPointer<QNetworkReply> saveArticleToIntegration(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, VoidCallback cb);
     QPointer<QNetworkReply> fetchArticleContent(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, StringCallback cb);
     QPointer<QNetworkReply> fetchFeedIcon(const QString& url, const QString& apiKey, qint64 feedId, QObject* ctx, StringCallback cb);
 
 private:
+    enum class HttpMethod { Get, Put, Post };
     using JsonCallback = std::function<void(const QJsonDocument& doc, int httpStatus, qint64 serverEpoch, const std::optional<ApiError>& error)>;
 
     std::optional<QNetworkRequest> makeRequest(const QString& url, const QString& endpoint, const QString& apiKey, int timeoutMs = 45000);
 
     QPointer<QNetworkReply> getJson(const QString& url, const QString& endpoint, const QString& apiKey, int timeoutMs, QObject* ctx, JsonCallback cb);
     QPointer<QNetworkReply> putJson(const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb);
-    QPointer<QNetworkReply> sendJsonRequest(bool isPut, const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb);
+    QPointer<QNetworkReply> postJson(const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb);
+    QPointer<QNetworkReply> sendJsonRequest(HttpMethod method, const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb);
 };

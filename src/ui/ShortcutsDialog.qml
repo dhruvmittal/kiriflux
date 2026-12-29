@@ -31,6 +31,7 @@ QQC2.Dialog {
                 { label: i18n("Mark read / unread"), key: "M" },
                 { label: i18n("Star / unstar"), key: "S" },
                 { label: i18n("Fetch full content"), key: "D" },
+                { label: i18n("Save to integration"), key: "E" },
                 { label: i18n("Open in browser"), key: "F" },
                 { label: i18n("Mark all read"), key: "Shift+A" }
             ]

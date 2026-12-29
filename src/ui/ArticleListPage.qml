@@ -86,6 +86,13 @@ Kirigami.Page {
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
+            text: i18n("Save to Integration")
+            icon.name: "bookmark-new"
+            enabled: articleContextMenu.targetId >= 0 && Boolean(App.syncEngine)
+            onTriggered: App.syncEngine.saveToIntegration(articleContextMenu.targetId)
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
             text: i18n("Copy Link")
             icon.name: "edit-copy"
             enabled: articleContextMenu.targetUrl.length > 0

@@ -252,6 +252,7 @@ void SyncEngine::shutdown()
 
     ++m_contentGen;
     m_inFlightContentIds.clear();
+    m_inFlightSaveIds.clear();
     abortReplies(m_contentReplies);
 }
 
@@ -1031,4 +1032,38 @@ void SyncEngine::fetchFullContentIfAuto(qint64 entryId, qint64 feedId)
     }
     m_autoFetchAttemptedIds.insert(entryId);
     fetchFullContent(entryId);
+}
+
+void SyncEngine::saveToIntegration(qint64 entryId)
+{
+    if (entryId <= 0 || m_inFlightSaveIds.contains(entryId)) {
+        return;
+    }
+    const QString apiUrl = Settings::self()->apiUrl();
+    const QString apiKey = currentApiKey();
+    if (apiUrl.isEmpty() || apiKey.isEmpty()) {
+        emit articleSavedToIntegration(entryId, false, tr("Miniflux API URL or key is not configured."));
+        return;
+    }
+
+    m_inFlightSaveIds.insert(entryId);
+    const quint64 contentGen = m_contentGen;
+    const QPointer<QNetworkReply> reply = m_client->saveArticleToIntegration(
+        apiUrl, apiKey, entryId, this,
+        [this, contentGen, entryId](const std::optional<ApiError>& err) {
+            if (contentGen != m_contentGen) {
+                return;
+            }
+            m_inFlightSaveIds.remove(entryId);
+            if (!err) {
+                emit articleSavedToIntegration(entryId, true, {});
+                return;
+            }
+            if (err->httpStatus == 400) {
+                emit articleSavedToIntegration(entryId, false, tr("No third-party integration configured in Miniflux."));
+            } else {
+                emit articleSavedToIntegration(entryId, false, err->message);
+            }
+        });
+    trackReply(m_contentReplies, reply);
 }

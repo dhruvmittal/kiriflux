@@ -227,6 +227,7 @@ private slots:
     void testForceSyncWaitsForInFlightPush();
     void testClientEdgeCases();
     void testFailedIconBackoffAndNoOpPrefetch();
+    void testSaveToIntegration();
 };
 
 void BatchSyncTest::initTestCase()
@@ -1559,6 +1560,57 @@ void BatchSyncTest::testFailedIconBackoffAndNoOpPrefetch()
         QCOMPARE(spyFinished.at(0).at(0).toBool(), true);
         QTRY_COMPARE_WITH_TIMEOUT(iconCalls, 2, 2000);
     }
+
+    engine.shutdown();
+}
+
+void BatchSyncTest::testSaveToIntegration()
+{
+    LocalMinifluxStub stub;
+    QVERIFY(stub.start());
+
+    int callCount = 0;
+    QByteArray lastMethod;
+    QString lastPath;
+    int responseStatus = 202;
+
+    stub.handler = [&](const HttpRequest& req) -> HttpResponse {
+        ++callCount;
+        lastMethod = req.method;
+        lastPath = req.path;
+        if (responseStatus == 202) {
+            return {202, ""};
+        }
+        return {400, R"({"error_message":"no integration configured"})"};
+    };
+
+    Settings::self()->setApiUrl(stub.baseUrl());
+    Settings::self()->setApiKey(QStringLiteral("integration-key"));
+
+    SyncEngine engine;
+    QSignalSpy spy(&engine, &SyncEngine::articleSavedToIntegration);
+
+    // 1. Success (HTTP 202 empty body)
+    engine.saveToIntegration(42);
+    QVERIFY(spy.wait(3000));
+    QCOMPARE(callCount, 1);
+    QCOMPARE(lastMethod, QByteArray("POST"));
+    QCOMPARE(lastPath, QStringLiteral("/v1/entries/42/save"));
+    QCOMPARE(spy.at(0).at(0).toLongLong(), qint64(42));
+    QCOMPARE(spy.at(0).at(1).toBool(), true);
+    QVERIFY(spy.at(0).at(2).toString().isEmpty());
+
+    // 2. HTTP 400 -> friendly no-integration error
+    spy.clear();
+    responseStatus = 400;
+    engine.saveToIntegration(43);
+    QVERIFY(spy.wait(3000));
+    QCOMPARE(callCount, 2);
+    QCOMPARE(lastMethod, QByteArray("POST"));
+    QCOMPARE(lastPath, QStringLiteral("/v1/entries/43/save"));
+    QCOMPARE(spy.at(0).at(0).toLongLong(), qint64(43));
+    QCOMPARE(spy.at(0).at(1).toBool(), false);
+    QVERIFY(spy.at(0).at(2).toString().contains(QStringLiteral("integration"), Qt::CaseInsensitive));
 
     engine.shutdown();
 }

@@ -118,6 +118,13 @@ Kirigami.ApplicationWindow {
         function onArticleBookmarkToggled(entryId) {
              root.showPassiveNotification(i18n("Article star status updated."));
         }
+        function onArticleSavedToIntegration(entryId, success, message) {
+            if (success) {
+                root.showPassiveNotification(i18n("Saved to third-party integration."));
+            } else {
+                root.showPassiveNotification(i18n("Could not save: %1", message));
+            }
+        }
         function onSyncError(msg) {
             root.showPassiveNotification(i18n("Sync error: %1", msg));
         }

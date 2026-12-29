@@ -109,15 +109,20 @@ std::optional<QNetworkRequest> MinifluxClient::makeRequest(const QString& url, c
 
 QPointer<QNetworkReply> MinifluxClient::getJson(const QString& url, const QString& endpoint, const QString& apiKey, int timeoutMs, QObject* ctx, JsonCallback cb)
 {
-    return sendJsonRequest(false, url, endpoint, apiKey, {}, timeoutMs, ctx, std::move(cb));
+    return sendJsonRequest(HttpMethod::Get, url, endpoint, apiKey, {}, timeoutMs, ctx, std::move(cb));
 }
 
 QPointer<QNetworkReply> MinifluxClient::putJson(const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb)
 {
-    return sendJsonRequest(true, url, endpoint, apiKey, body, timeoutMs, ctx, std::move(cb));
+    return sendJsonRequest(HttpMethod::Put, url, endpoint, apiKey, body, timeoutMs, ctx, std::move(cb));
 }
 
-QPointer<QNetworkReply> MinifluxClient::sendJsonRequest(bool isPut, const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb)
+QPointer<QNetworkReply> MinifluxClient::postJson(const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb)
+{
+    return sendJsonRequest(HttpMethod::Post, url, endpoint, apiKey, body, timeoutMs, ctx, std::move(cb));
+}
+
+QPointer<QNetworkReply> MinifluxClient::sendJsonRequest(HttpMethod method, const QString& url, const QString& endpoint, const QString& apiKey, const QByteArray& body, int timeoutMs, QObject* ctx, JsonCallback cb)
 {
     QObject* target = ctx ? ctx : this;
     auto request = makeRequest(url, endpoint, apiKey, timeoutMs);
@@ -134,9 +139,12 @@ QPointer<QNetworkReply> MinifluxClient::sendJsonRequest(bool isPut, const QStrin
     }
 
     QNetworkReply* reply = nullptr;
-    if (isPut) {
+    if (method == HttpMethod::Put) {
         request->setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
         reply = NetworkManager::instance().nam()->put(*request, body);
+    } else if (method == HttpMethod::Post) {
+        request->setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        reply = NetworkManager::instance().nam()->post(*request, body);
     } else {
         reply = NetworkManager::instance().nam()->get(*request);
     }
@@ -173,7 +181,7 @@ QPointer<QNetworkReply> MinifluxClient::sendJsonRequest(bool isPut, const QStrin
             return;
         }
 
-        if (httpStatus == 204) {
+        if (httpStatus == 202 || httpStatus == 204) {
             if (cb) {
                 cb(QJsonDocument{}, httpStatus, serverEpoch, std::nullopt);
             }
@@ -424,6 +432,15 @@ QPointer<QNetworkReply> MinifluxClient::toggleArticleBookmark(const QString& url
 {
     const QString endpoint = QStringLiteral("/v1/entries/%1/bookmark").arg(entryId);
     return putJson(url, endpoint, apiKey, QByteArrayLiteral("{}"), kDefaultTimeoutMs, ctx,
+        [cb = std::move(cb)](const QJsonDocument& /*doc*/, int /*httpStatus*/, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
+            if (cb) cb(err);
+        });
+}
+
+QPointer<QNetworkReply> MinifluxClient::saveArticleToIntegration(const QString& url, const QString& apiKey, qint64 entryId, QObject* ctx, VoidCallback cb)
+{
+    const QString endpoint = QStringLiteral("/v1/entries/%1/save").arg(entryId);
+    return postJson(url, endpoint, apiKey, QByteArrayLiteral("{}"), kDefaultTimeoutMs, ctx,
         [cb = std::move(cb)](const QJsonDocument& /*doc*/, int /*httpStatus*/, qint64 /*serverEpoch*/, const std::optional<ApiError>& err) {
             if (cb) cb(err);
         });

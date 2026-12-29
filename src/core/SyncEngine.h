@@ -58,6 +58,7 @@ public slots:
     void shutdown();
     Q_INVOKABLE void fetchFullContent(qint64 entryId);
     Q_INVOKABLE void fetchFullContentIfAuto(qint64 entryId, qint64 feedId);
+    Q_INVOKABLE void saveToIntegration(qint64 entryId);
 
 signals:
     void syncStarted();
@@ -67,6 +68,7 @@ signals:
     void articleContentUpdated(qint64 articleId);
     void articleStatusUpdated(qint64 entryId, const QString& status);
     void articleBookmarkToggled(qint64 entryId);
+    void articleSavedToIntegration(qint64 entryId, bool success, const QString& message);
     void feedIconUpdated(qint64 feedId);
     void syncError(const QString& message);
 
@@ -117,6 +119,7 @@ private:
     QList<QPointer<QNetworkReply>> m_contentReplies;
     QSet<qint64> m_inFlightContentIds;
     QSet<qint64> m_autoFetchAttemptedIds;
+    QSet<qint64> m_inFlightSaveIds;
 
     int m_pageLimit = 200;
     int m_escapeHatchThreshold = 1000;

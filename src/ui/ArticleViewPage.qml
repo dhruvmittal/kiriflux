@@ -31,6 +31,7 @@ Kirigami.Page {
     readonly property var articleId: App.articleListModel.hasActiveArticle ? App.articleListModel.activeArticleId : null
     readonly property var articleFeedId: App.articleListModel.hasActiveArticle ? App.articleListModel.activeFeedId : null
     property string hoveredLinkUrl: ""
+    property bool savingToIntegration: false
     property bool findBarOpen: false
     property string findQuery: ""
     property bool findCaseSensitive: false
@@ -86,8 +87,18 @@ Kirigami.Page {
     }
 
     onArticleIdChanged: {
+        root.savingToIntegration = false;
         if (root.findBarOpen) {
             root.closeFindBar();
+        }
+    }
+
+    Connections {
+        target: App.syncEngine
+        function onArticleSavedToIntegration(entryId, success, message) {
+            if (entryId === root.articleId) {
+                root.savingToIntegration = false;
+            }
         }
     }
 
@@ -459,6 +470,11 @@ Kirigami.Page {
         onActivated: fullContentAction.trigger()
     }
     Shortcut {
+        sequence: "E"
+        enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.visible && root.articleId !== null && !root.savingToIntegration
+        onActivated: saveIntegrationAction.trigger()
+    }
+    Shortcut {
         sequence: "F"
         enabled: (applicationWindow() ? applicationWindow().singleKeyShortcutsEnabled : true) && root.visible && root.articleId !== null && root.articleUrl !== ""
         onActivated: openBrowserAction.trigger()
@@ -517,6 +533,19 @@ Kirigami.Page {
             onTriggered: {
                 if (root.articleId !== null && App.syncEngine) {
                     App.syncEngine.fetchFullContent(root.articleId);
+                }
+            }
+            displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
+        },
+        Kirigami.Action {
+            id: saveIntegrationAction
+            text: i18n("Save to Integration")
+            icon.name: "bookmark-new"
+            enabled: root.articleId !== null && !root.savingToIntegration
+            onTriggered: {
+                if (root.articleId !== null && App.syncEngine) {
+                    root.savingToIntegration = true;
+                    App.syncEngine.saveToIntegration(root.articleId);
                 }
             }
             displayHint: (App.settings && App.settings.showToolbarLabels) ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.IconOnly
