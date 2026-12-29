@@ -839,6 +839,21 @@ void ArticleListModel::syncActiveArticle()
     }
 }
 
+void ArticleListModel::openArticle(int row)
+{
+    if (row < 0 || row >= m_articles.count()) {
+        return;
+    }
+    const bool flow = continuousFlow();
+    selectArticle(row, !flow);
+    if (Settings::self()->markAsReadOnOpen() && activeIsUnread()) {
+        markAsRead(row, true);
+    }
+    if (!flow && m_syncEngine) {
+        m_syncEngine->fetchFullContentIfAuto(activeArticleId(), activeFeedId());
+    }
+}
+
 void ArticleListModel::selectArticle(int row, bool loadContent)
 {
     if (row < 0 || row >= m_articles.count()) {

@@ -123,6 +123,7 @@ public slots:
     Q_INVOKABLE void toggleContinuousFlow();
     Q_INVOKABLE bool isAutoFullContentFeed(qint64 feedId) const;
     Q_INVOKABLE void toggleAutoFullContentFeed(qint64 feedId);
+    Q_INVOKABLE void openArticle(int row);
     Q_INVOKABLE void selectArticle(int row, bool loadContent = true);
     Q_INVOKABLE void selectArticleById(qint64 id, bool loadContent = true);
     Q_INVOKABLE void hydrateActiveContent();

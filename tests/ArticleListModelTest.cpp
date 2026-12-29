@@ -46,6 +46,7 @@ private slots:
     void testMarkAboveAndBelowAsRead();
     void testRefreshPreservesActiveArticleAndScopeResetFlag();
     void testSearchSnippetsAndTotalCount();
+    void testOpenArticlePolicyVsPassiveSelect();
 
 private:
     void seedData();
@@ -1448,6 +1449,65 @@ void ArticleListModelTest::testSearchSnippetsAndTotalCount()
     QVERIFY(snippet.contains(QStringLiteral("<b>quantum</b>"), Qt::CaseInsensitive));
     QVERIFY(!snippet.contains(QStringLiteral("<tag>")));
     QVERIFY(snippet.contains(QStringLiteral("&lt;tag&gt;")));
+}
+
+void ArticleListModelTest::testOpenArticlePolicyVsPassiveSelect()
+{
+    DatabaseManager::instance().clearAllData();
+    DatabaseManager::instance().saveFeeds({Feed{10, QStringLiteral("F10"), QStringLiteral("u10"), QStringLiteral("f10"), 1, 0}});
+
+    const QDateTime base = QDateTime::fromString(QStringLiteral("2026-12-01T12:00:00Z"), Qt::ISODate);
+    Article a1;
+    a1.id = 1; a1.feedId = 10; a1.title = QStringLiteral("A1");
+    a1.content = QStringLiteral("<p>Body 1</p>");
+    a1.status = ArticleStatus::Unread;
+    a1.publishedAt = base.addSecs(60);
+    Article a2;
+    a2.id = 2; a2.feedId = 10; a2.title = QStringLiteral("A2");
+    a2.content = QStringLiteral("<p>Body 2</p>");
+    a2.status = ArticleStatus::Unread;
+    a2.publishedAt = base.addSecs(120);
+    DatabaseManager::instance().saveArticles({a1, a2});
+
+    ArticleListModel model; // desc: [2, 1]
+
+    // 1. Out-of-bounds is a safe no-op
+    model.openArticle(-1);
+    model.openArticle(99);
+    QVERIFY(!model.hasActiveArticle());
+
+    // 2. Passive selectArticle() never marks read even when markAsReadOnOpen is true
+    Settings::self()->setMarkAsReadOnOpen(true);
+    Settings::self()->save();
+    model.selectArticle(0, true); // id=2
+    QCOMPARE(model.activeArticleId(), qint64(2));
+    QVERIFY(model.activeIsUnread());
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+
+    // 3. Explicit openArticle() leaves unread when markAsReadOnOpen is false
+    Settings::self()->setMarkAsReadOnOpen(false);
+    Settings::self()->save();
+    model.openArticle(0); // id=2
+    QCOMPARE(model.activeArticleId(), qint64(2));
+    QCOMPARE(model.activeContent(), QStringLiteral("<p>Body 2</p>"));
+    QVERIFY(model.activeIsUnread());
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Unread);
+
+    // 4. Explicit openArticle() marks read when markAsReadOnOpen is true
+    Settings::self()->setMarkAsReadOnOpen(true);
+    Settings::self()->save();
+    model.openArticle(0); // id=2
+    QVERIFY(!model.activeIsUnread());
+    QCOMPARE(DatabaseManager::instance().getArticleById(2)->status, ArticleStatus::Read);
+
+    // 5. In Continuous Flow mode, openArticle() skips hydrating activeContent while still honoring markAsReadOnOpen
+    Settings::self()->setContinuousFlowScopes({QStringLiteral("all:1")});
+    Settings::self()->save();
+    model.openArticle(1); // id=1
+    QCOMPARE(model.activeArticleId(), qint64(1));
+    QVERIFY(model.activeContent().isEmpty());
+    QVERIFY(!model.activeIsUnread());
+    QCOMPARE(DatabaseManager::instance().getArticleById(1)->status, ArticleStatus::Read);
 }
 
 QTEST_GUILESS_MAIN(ArticleListModelTest)

@@ -229,7 +229,7 @@ Kirigami.Page {
         if (index < 0 || index >= App.articleListModel.count) return;
         
         articleListView.currentIndex = index
-        App.articleListModel.selectArticle(index, !App.articleListModel.continuousFlow);
+        App.articleListModel.openArticle(index);
         if (App.articleListModel.continuousFlow) {
             root.articleViewPage.scrollToArticleIndex(index);
         }
@@ -238,16 +238,6 @@ Kirigami.Page {
             applicationWindow().pageStack.push(root.articleViewPage);
         } else if (!applicationWindow().wideScreen) {
             applicationWindow().pageStack.currentIndex = 1;
-        }
-
-        // Automatic Read Marking: On Open (MVVM #4 follow-up)
-        if (App.settings.markAsReadOnOpen && App.articleListModel.activeIsUnread) {
-            App.articleListModel.markAsRead(index, true);
-        }
-
-        // Per-feed Sticky Full Content (explicit opens only; never on passive Continuous Flow scroll)
-        if (!App.articleListModel.continuousFlow && App.syncEngine) {
-            App.syncEngine.fetchFullContentIfAuto(App.articleListModel.activeArticleId, App.articleListModel.activeFeedId);
         }
     }
 
