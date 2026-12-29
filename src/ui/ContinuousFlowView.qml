@@ -19,6 +19,8 @@ Item {
     property var parseDocFunc: null
 
     property int pendingScrollIndex: -1
+    property var pendingScrollArticleId: null
+    property bool repositionQueued: false
     property bool programmaticScroll: false
     property bool userScrolled: false
     property bool scrolledDown: false
@@ -43,6 +45,33 @@ Item {
         return Math.max(80, bucket > 0 ? bucket : raw);
     }
 
+    function clearPendingScroll() {
+        flowRoot.pendingScrollIndex = -1;
+        flowRoot.pendingScrollArticleId = null;
+        flowRoot.repositionQueued = false;
+    }
+
+    function resolvePendingScrollIndex() {
+        if (flowRoot.pendingScrollArticleId !== null && flowRoot.pendingScrollArticleId !== undefined) {
+            let resolved = App.articleListModel.indexOfId(flowRoot.pendingScrollArticleId);
+            if (resolved >= 0) {
+                flowRoot.pendingScrollIndex = resolved;
+                return resolved;
+            }
+            flowRoot.clearPendingScroll();
+            return -1;
+        }
+        return flowRoot.pendingScrollIndex;
+    }
+
+    function schedulePendingScrollReanchor() {
+        if (!flowRoot.programmaticScroll || flowRoot.pendingScrollIndex < 0 || flowRoot.repositionQueued) return;
+        flowRoot.repositionQueued = true;
+        Qt.callLater(function() {
+            flowRoot.tryApplyPendingScroll(true);
+        });
+    }
+
     function resetScrollState() {
         flowScrollTimer.stop();
         flowActiveSyncTimer.stop();
@@ -50,7 +79,7 @@ Item {
         flowRoot.userScrolled = false;
         flowRoot.scrolledDown = false;
         flowRoot.programmaticScroll = false;
-        flowRoot.pendingScrollIndex = -1;
+        flowRoot.clearPendingScroll();
         flowRoot.lastSyncedFlowIndex = -1;
         App.articleListModel.clearViewportSeen(ArticleListModel.FlowViewport);
     }
@@ -80,22 +109,46 @@ Item {
 
     function scrollToArticleIndex(index) {
         if (index < 0) return;
+        let id = App.articleListModel.idAt(index);
+        flowRoot.pendingScrollArticleId = (id >= 0) ? id : null;
         flowRoot.pendingScrollIndex = index;
+        flowRoot.repositionQueued = false;
         flowRoot.userScrolled = false;
         flowRoot.scrolledDown = false;
         flowRoot.lastSyncedFlowIndex = index;
         flowScrollTimer.stop();
         flowRoot.programmaticScroll = true;
         programmaticScrollSettleTimer.restart();
-        Qt.callLater(flowRoot.tryApplyPendingScroll);
+        Qt.callLater(function() {
+            flowRoot.tryApplyPendingScroll(false);
+        });
     }
 
-    function tryApplyPendingScroll() {
-        if (flowRoot.pendingScrollIndex < 0) return;
-        if (flowListView.height <= 0 || flowListView.count <= flowRoot.pendingScrollIndex) return;
+    function tryApplyPendingScroll(isReanchor) {
+        flowRoot.repositionQueued = false;
+        if (isReanchor && !flowRoot.programmaticScroll) return;
+        let targetIndex = flowRoot.resolvePendingScrollIndex();
+        if (targetIndex < 0) return;
+        if (flowListView.height <= 0 || flowListView.count <= targetIndex) return;
 
-        let targetIndex = flowRoot.pendingScrollIndex;
-        flowRoot.pendingScrollIndex = -1;
+        if (flowRoot.pendingScrollArticleId === null) {
+            let id = App.articleListModel.idAt(targetIndex);
+            if (id >= 0) {
+                flowRoot.pendingScrollArticleId = id;
+            }
+        }
+
+        if (isReanchor) {
+            let item = flowListView.itemAtIndex(targetIndex);
+            let maxY = flowListView.originY + Math.max(0, flowListView.contentHeight - flowListView.height);
+            if (item && (Math.abs(item.y - flowListView.contentY) <= 2
+                         || (flowListView.contentY >= maxY - 2 && item.y >= flowListView.contentY - 2))) {
+                flowRoot.lastFlowContentY = flowListView.contentY;
+                flowRoot.lastSyncedFlowIndex = targetIndex;
+                return;
+            }
+        }
+
         flowRoot.programmaticScroll = true;
         flowRoot.userScrolled = false;
         flowRoot.scrolledDown = false;
@@ -104,14 +157,16 @@ Item {
         flowListView.cancelFlick();
         flowListView.positionViewAtIndex(targetIndex, ListView.Beginning);
         flowRoot.lastFlowContentY = flowListView.contentY;
-        programmaticScrollSettleTimer.restart();
+        if (!isReanchor) {
+            programmaticScrollSettleTimer.restart();
+        }
     }
 
     function markUserScrolled() {
         const hadPending = flowRoot.pendingScrollIndex >= 0;
         programmaticScrollSettleTimer.stop();
         flowRoot.programmaticScroll = false;
-        flowRoot.pendingScrollIndex = -1;
+        flowRoot.clearPendingScroll();
         flowRoot.userScrolled = true;
         if (!hadPending) {
             flowRoot.sampleVisibleRange();
@@ -163,13 +218,13 @@ Item {
 
     Timer {
         id: programmaticScrollSettleTimer
-        interval: 180
+        interval: 250
         repeat: false
         onTriggered: {
-            if (flowRoot.pendingScrollIndex < 0) {
-                flowRoot.programmaticScroll = false;
-                flowRoot.sampleVisibleRange();
-            }
+            flowRoot.clearPendingScroll();
+            flowRoot.programmaticScroll = false;
+            flowRoot.lastFlowContentY = flowListView.contentY;
+            flowRoot.sampleVisibleRange();
         }
     }
 
@@ -257,12 +312,17 @@ Item {
             }
 
             onWidthChanged: imgWidthDebounceTimer.restart()
+            onContentHeightChanged: flowRoot.schedulePendingScrollReanchor()
             onHeightChanged: {
-                Qt.callLater(flowRoot.tryApplyPendingScroll);
+                Qt.callLater(function() {
+                    flowRoot.tryApplyPendingScroll(false);
+                });
                 if (!flowRoot.programmaticScroll) Qt.callLater(flowRoot.sampleVisibleRange);
             }
             onCountChanged: {
-                Qt.callLater(flowRoot.tryApplyPendingScroll);
+                Qt.callLater(function() {
+                    flowRoot.tryApplyPendingScroll(false);
+                });
                 if (!flowRoot.programmaticScroll) Qt.callLater(flowRoot.sampleVisibleRange);
             }
 
@@ -374,6 +434,9 @@ Item {
 
     Connections {
         target: App.articleListModel
+        function onModelReset() {
+            flowRoot.clearPendingScroll();
+        }
         function onRowsAboutToBeInserted() {
             flowScrollTimer.stop();
             flowRoot.programmaticScroll = true;
@@ -387,17 +450,25 @@ Item {
         function onRowsInserted() {
             Qt.callLater(function() {
                 flowRoot.lastFlowContentY = flowListView.contentY;
+                if (flowRoot.programmaticScroll && flowRoot.pendingScrollIndex >= 0) {
+                    flowRoot.schedulePendingScrollReanchor();
+                }
             });
         }
         function onRowsRemoved() {
             Qt.callLater(function() {
                 flowRoot.lastFlowContentY = flowListView.contentY;
+                if (flowRoot.programmaticScroll && flowRoot.pendingScrollIndex >= 0) {
+                    flowRoot.schedulePendingScrollReanchor();
+                }
             });
         }
     }
 
     Component.onCompleted: {
-        Qt.callLater(flowRoot.tryApplyPendingScroll);
+        Qt.callLater(function() {
+            flowRoot.tryApplyPendingScroll(false);
+        });
         Qt.callLater(flowRoot.sampleVisibleRange);
     }
 }

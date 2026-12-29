@@ -125,6 +125,9 @@ Column {
                     if (status === Image.Ready && implicitWidth > 0) {
                         return Math.round(width * implicitHeight / implicitWidth);
                     }
+                    if (status === Image.Loading && source !== "") {
+                        return Math.min(Math.round(width * 0.45), 260);
+                    }
                     return 0;
                 }
 
